@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { createServerActionSupabaseClient, createServerSupabaseClient } from "@/lib/supabase/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/admin";
-import { getAppUrl, isAdminEmailAllowed, isDemoMode, isSupabaseConfigured } from "@/lib/env";
+import { getAppUrl, hasAdminEmailAllowlistConfigured, isAdminEmailAllowed, isDemoMode, isSupabaseConfigured } from "@/lib/env";
 import type { AdminRole } from "@/lib/content";
 
 const COOKIE_NAME = "memorial-admin-session";
@@ -221,7 +221,11 @@ export async function getCurrentAdminProfile(): Promise<AdminProfile | null> {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user?.email || !isAdminEmailAllowed(user.email)) {
+  if (!user?.email) {
+    return null;
+  }
+
+  if (hasAdminEmailAllowlistConfigured() && !isAdminEmailAllowed(user.email)) {
     return null;
   }
 
@@ -274,7 +278,7 @@ export async function requestAdminMagicLink(email: string, next = "/admin") {
   }
 
   const normalisedEmail = email.trim().toLowerCase();
-  if (!isAdminEmailAllowed(normalisedEmail)) {
+  if (hasAdminEmailAllowlistConfigured() && !isAdminEmailAllowed(normalisedEmail)) {
     return { error: "This email address is not approved for memorial administration." };
   }
 
@@ -317,7 +321,12 @@ export async function finishAdminMagicLinkSignIn(code: string) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user?.email || !isAdminEmailAllowed(user.email)) {
+  if (!user?.email) {
+    await supabase.auth.signOut();
+    return { error: "This account is not authorised for memorial administration." };
+  }
+
+  if (hasAdminEmailAllowlistConfigured() && !isAdminEmailAllowed(user.email)) {
     await supabase.auth.signOut();
     return { error: "This account is not authorised for memorial administration." };
   }

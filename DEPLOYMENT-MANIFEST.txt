@@ -1,0 +1,98 @@
+Build date: 2026-07-06
+Commit hash: 23e7d5b
+Package version: 0.1.0
+Next.js version: 16.2.9
+Node version used for build: 22.22.3
+Required Namecheap Node version: 22.x
+Framework minimum Node support: >=20.9.0
+
+Build/test results:
+- npm run typecheck: PASS
+- npm run lint: PASS
+- npm test: PASS (70/70)
+- npm run build: PASS
+- npm run package:namecheap: PASS
+- npm run inspect:namecheap-package: PASS before final manifest refresh
+
+Health endpoint implementation:
+- Route: GET /api/health
+- Healthy result: 200 {"status":"ok","application":"ndambi-memorial","databaseConfigured":true,"storageConfigured":true}
+- Degraded result: 503 with safe issue codes and no secret values
+
+Extracted-package startup result:
+- Startup command: PORT=3100 APP_BIND_HOST=0.0.0.0 NODE_ENV=production node server.js
+- HOSTNAME override test: PASS (HOSTNAME=namecheap-machine-host did not block 127.0.0.1 access)
+- Server stayed running after localhost checks: PASS
+- Localhost HTTP checks: / 200, /api/health 200, /tributes 200, /gallery 200
+- Public media runtime check: /media/package-test.txt 200 with runtime-created file
+
+Degraded-mode safety result:
+- Clean extracted package without required production env still started
+- /api/health returned 503 degraded JSON
+- Process remained running
+- No redirect loop or crash at startup
+
+Startup root cause fixed:
+- Previous package incorrectly used the operating-system HOSTNAME variable for bind host selection
+- Current server.js uses APP_BIND_HOST with default 0.0.0.0 and always respects PORT
+
+Blank-page / refresh-loop investigation:
+- No client-side router.refresh(), window.location.reload(), or redirect loop source was found in the public app flow
+- The strongest server-side failure mode was root-layout production environment assertion crashing requests when config was invalid
+- Production handling was changed to log startup validation failures once and keep /api/health available with degraded status
+- Static prerendered public pages can still render built content when runtime config is missing; dynamic diagnostics now come from /api/health and startup logs instead of a hard application crash loop
+
+Environment validation changes:
+- ADMIN_EMAIL_ALLOWLIST is no longer a production hard requirement
+- If ADMIN_EMAIL_ALLOWLIST is empty, administrator access relies on active database-backed admin records
+- If ADMIN_EMAIL_ALLOWLIST is set, both the allowlist and the database-backed admin record must match
+- Production startup still fails clearly for invalid core Supabase, media-storage, demo-mode, or CAPTCHA-bypass configuration
+
+Media/upload features confirmed in current source and compiled package:
+- lib/media-storage/
+- Chunked upload APIs under app/api/media/uploads/
+- Upload sessions and admin upload sessions
+- Tribute profile and attachment uploads
+- AdminMediaUploadField integration
+- Media publication handling
+- Admin media preview route
+- Public tribute media query compatibility fallback
+- Migrations included through 0012_admin_media_associations.sql
+
+Included migration range:
+- 0001_memorial_foundation.sql through 0012_admin_media_associations.sql
+
+Persistent media folders included:
+- media-storage/private/tributes/
+- media-storage/private/gallery-submissions/
+- media-storage/private/originals/
+- media-storage/private/documents/
+- media-storage/tmp/uploads/
+- media-storage/quarantine/
+- public/media/images/thumbnail/
+- public/media/images/display/
+- public/media/images/original/
+- public/media/videos/
+- public/media/posters/
+- public/media/documents/
+- Empty directory placeholders preserved with .gitkeep files
+
+Secret scan result:
+- Forbidden env files in staged package: none
+- SUPABASE_SERVICE_ROLE_KEY present in staged package scan: no
+- STRIPE_SECRET_KEY present in staged package scan: no
+- STRIPE_WEBHOOK_SECRET present in staged package scan: no
+- MEDIA_UPLOAD_SIGNING_SECRET present in staged package scan: no
+- MEDIA_PREVIEW_SIGNING_SECRET present in staged package scan: no
+
+Archive inspection result:
+- Required root entries present: server.js, package.json, .next/, node_modules/, public/, media-storage/, .env.production.example, DEPLOY-NAMECHEAP.md, DEPLOYMENT-MANIFEST.txt
+- Archive root has no extra enclosing directory: PASS
+
+Archive size and checksum note:
+- This manifest is included inside the ZIP, so the immutable final archive checksum is published in the sidecar file ndambi-namecheap-app-root.zip.sha256 after packaging
+- Use the sidecar file as the source of truth for the final ZIP SHA-256 and size reported at delivery time
+
+Namecheap host verification status:
+- Local extracted-package verification: PASS
+- Actual Namecheap upload/cPanel Passenger verification: NOT YET PERFORMED

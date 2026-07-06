@@ -23,12 +23,19 @@ export default async function AdminTributeDetailPage({
   if (!detail) notFound();
   const previewMap = await getAdminMediaPreviewMap(detail.media as any);
   const tribute = detail.tribute as any;
+  const currentProfileMedia =
+    detail.media.find((item: any) => item.id === tribute.profile_media_id) ||
+    detail.media.find((item: any) => item.media_role === "profile");
   const currentProfilePreview =
-    tribute.profile_image_bucket && tribute.profile_image_path
+    currentProfileMedia?.id
+      ? { url: previewMap.get(currentProfileMedia.id) || null }
+      : tribute.profile_image_bucket && tribute.profile_image_path
       ? await resolveStorageObjectUrl(tribute.profile_image_path, tribute.profile_image_bucket)
       : null;
   const currentProfileExists =
-    tribute.profile_image_bucket && tribute.profile_image_path
+    currentProfileMedia?.id
+      ? Boolean(previewMap.get(currentProfileMedia.id))
+      : tribute.profile_image_bucket && tribute.profile_image_path
       ? await storageObjectExists(tribute.profile_image_bucket, tribute.profile_image_path)
       : false;
   const revisionProfilePreviews = new Map<string, Awaited<ReturnType<typeof resolveStorageObjectUrl>>>(
@@ -233,7 +240,7 @@ export default async function AdminTributeDetailPage({
           <div className="adminPanelHeader">
             <h2>Current profile image</h2>
           </div>
-          {tribute.profile_image_path ? (
+          {currentProfileMedia?.id || tribute.profile_image_path ? (
             <div className="adminMediaCard">
               <AdminMediaPreview
                 kind="image"
@@ -255,8 +262,10 @@ export default async function AdminTributeDetailPage({
           <div className="adminPanelHeader">
             <h2>Attached media</h2>
           </div>
-          <div className="adminMediaGrid">
-            {detail.media.map((item: any) => (
+            <div className="adminMediaGrid">
+            {detail.media
+              .filter((item: any) => item.id !== currentProfileMedia?.id && item.media_role !== "profile")
+              .map((item: any) => (
               <div key={item.id} className="adminMediaCard">
                 <AdminMediaPreview
                   kind={item.media_type || item.kind || "image"}

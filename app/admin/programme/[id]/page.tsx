@@ -1,10 +1,11 @@
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import AdminTable from "@/components/admin/AdminTable";
 import { saveProgrammeEventAction, saveProgrammeItemAction } from "@/app/admin/actions";
 import { AdminBackLink, QueryNotice, formatDateTime } from "@/app/admin/shared";
-import { getProgrammeAdminDetail } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getProgrammeAdminDetail } from "@/lib/admin-data";
 import { requireAdminProfile } from "@/lib/auth";
 import { notFound } from "next/navigation";
 
@@ -17,7 +18,7 @@ export default async function AdminProgrammeDetailPage({
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const event = await getProgrammeAdminDetail(id);
+  const [event, documentOptions] = await Promise.all([getProgrammeAdminDetail(id), getApprovedMediaOptions({ kind: "document" })]);
   if (!event) notFound();
 
   return (
@@ -84,10 +85,15 @@ export default async function AdminProgrammeDetailPage({
                 Map URL
                 <input name="map_url" defaultValue={(event as any).map_url || ""} />
               </label>
-              <label>
-                PDF URL
-                <input name="pdf_url" defaultValue={(event as any).pdf_url || ""} />
-              </label>
+              <AdminMediaUploadField
+                label="Programme PDF"
+                inputName="pdf_media_id"
+                sessionInputName="pdf_media_id_session_token"
+                purpose="programme-document"
+                mode="pdf-only"
+                options={documentOptions}
+                currentValue={(event as any).pdf_media_id || ""}
+              />
             </div>
           </AdminFormSection>
           <AdminSaveBar label="Save event" />

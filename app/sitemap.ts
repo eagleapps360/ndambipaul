@@ -4,7 +4,7 @@ import { absoluteUrl } from "@/lib/seo";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const tributes = await getApprovedTributesUncached();
-  const staticRoutes = ["/", "/biography", "/tributes", "/gallery", "/programme", "/livestreams", "/teams", "/donations", "/coordinators"].map((path) => ({
+  const staticRoutes = ["/", "/biography", "/tributes", "/gallery", "/programme", "/teams", "/donations", "/coordinators"].map((path) => ({
     url: absoluteUrl(path),
     lastModified: new Date(),
   }));

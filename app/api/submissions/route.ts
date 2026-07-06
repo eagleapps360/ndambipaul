@@ -14,94 +14,11 @@ import {
   validateTributeForm,
 } from "@/lib/validation";
 import { isSupabaseConfigured } from "@/lib/env";
-import { inspectFiles } from "@/lib/uploads";
 import { sanitizeObjectPosition } from "@/lib/tribute-helpers";
+import { assertMediaBelongsToSession, finaliseUploadSession, getUploadSessionByToken } from "@/lib/upload-sessions";
 
 function buildReference(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-async function uploadPrivateFiles(folder: string, files: File[]) {
-  const inspected = await inspectFiles(files);
-  if (inspected.errors.length) {
-    return { errors: inspected.errors, uploads: [] as Array<Record<string, unknown>> };
-  }
-  if (!isSupabaseConfigured()) {
-    return {
-      errors: [],
-      uploads: inspected.metadata.map((item) => ({
-        storage_bucket: "memorial-private-submissions",
-        original_storage_path: `demo:${folder}/${item.file.name}`,
-        media_type: item.kind,
-        mime_type: item.mimeType,
-        extension: item.extension,
-        file_size: item.sizeBytes,
-      })),
-    };
-  }
-  const service = createServiceRoleSupabaseClient();
-  const uploads: Array<Record<string, unknown>> = [];
-  for (const item of inspected.metadata) {
-    const filePath = `${folder}/${Date.now()}-${item.file.name.replace(/\s+/g, "-")}`;
-    const result = await service.storage.from("memorial-private-submissions").upload(filePath, item.file, {
-      contentType: item.mimeType,
-      upsert: false,
-    });
-    if (result.error) {
-      return { errors: [`${item.file.name}: ${result.error.message}`], uploads: [] };
-    }
-    uploads.push({
-      storage_bucket: "memorial-private-submissions",
-      original_storage_path: filePath,
-      media_type: item.kind,
-      mime_type: item.mimeType,
-      extension: item.extension,
-      file_size: item.sizeBytes,
-    });
-  }
-  return { errors: [], uploads };
-}
-
-async function uploadTributeImage(folder: string, file: File) {
-  const inspected = await inspectFiles([file]);
-  if (inspected.errors.length) {
-    return { error: inspected.errors[0], upload: null as null | Record<string, unknown> };
-  }
-  const item = inspected.metadata[0];
-  if (!item || item.kind !== "image") {
-    return { error: "Only image uploads are supported here.", upload: null };
-  }
-  if (!isSupabaseConfigured()) {
-    return {
-      error: null,
-      upload: {
-        storage_bucket: "memorial-private-submissions",
-        storage_path: `demo:${folder}/${item.file.name}`,
-        mime_type: item.mimeType,
-        extension: item.extension,
-        file_size: item.sizeBytes,
-      },
-    };
-  }
-  const service = createServiceRoleSupabaseClient();
-  const filePath = `${folder}/${Date.now()}-${item.file.name.replace(/\s+/g, "-")}`;
-  const result = await service.storage.from("memorial-private-submissions").upload(filePath, item.file, {
-    contentType: item.mimeType,
-    upsert: false,
-  });
-  if (result.error) {
-    return { error: result.error.message, upload: null };
-  }
-  return {
-    error: null,
-    upload: {
-      storage_bucket: "memorial-private-submissions",
-      storage_path: filePath,
-      mime_type: item.mimeType,
-      extension: item.extension,
-      file_size: item.sizeBytes,
-    },
-  };
 }
 
 function createSubmissionFailureResponse(message: string) {
@@ -151,6 +68,18 @@ export async function POST(request: Request) {
   const service = createServiceRoleSupabaseClient();
   if (type === "tribute") {
     const tributeData = result.data as TributeSubmissionData;
+    const session = await getUploadSessionByToken({
+      token: tributeData.uploadSessionToken,
+      request,
+      purpose: "tribute",
+    });
+    if (!session) {
+      return NextResponse.json({ errors: ["Your upload session is invalid or has expired."] }, { status: 403 });
+    }
+    const tributeMediaIds = tributeData.uploadedMedia.map((item) => item.mediaId);
+    const linkedMediaIds = [...new Set([...(tributeData.profileMediaId ? [tributeData.profileMediaId] : []), ...tributeMediaIds])];
+    const sessionMedia = await assertMediaBelongsToSession({ sessionId: session.id, mediaIds: linkedMediaIds });
+    const mediaById = new Map(sessionMedia.map((item) => [item.id, item]));
     const tributeInsert = buildTributeInsert(tributeData, reference);
     const { data: tribute, error } = await service
       .from("tributes")
@@ -161,68 +90,48 @@ export async function POST(request: Request) {
       console.error("TRIBUTE_CREATE_FAILED", { code: error.code, message: error.message, reference });
       return createSubmissionFailureResponse(TRIBUTE_SUBMISSION_FAILURE_MESSAGE);
     }
-
-    const profileImage = formData.get("profileImage");
-    const additionalImages = formData.getAll("additionalImages").filter((item): item is File => item instanceof File && item.size > 0);
-    const additionalMeta = JSON.parse(String(formData.get("additionalImageMeta") || "[]")) as Array<{
-      caption?: string;
-      altText?: string;
-      objectPosition?: string;
-      sortOrder?: number;
-    }>;
-
-    if (profileImage instanceof File && profileImage.size > 0) {
-      const profileUpload = await uploadTributeImage(`tributes/${tribute.id}/profile`, profileImage);
-      if (profileUpload.error) {
-        return NextResponse.json({ errors: [profileUpload.error] }, { status: 400 });
+    if (tributeData.profileMediaId) {
+      const profileRecord = mediaById.get(tributeData.profileMediaId);
+      if (!profileRecord || profileRecord.media_type !== "image") {
+        return NextResponse.json({ errors: ["The tribute profile image must be an uploaded image."] }, { status: 400 });
       }
-      await service.from("tribute_media").insert({
-        tribute_id: tribute.id,
-        storage_bucket: profileUpload.upload?.storage_bucket,
-        storage_path: profileUpload.upload?.storage_path,
-        media_type: "image",
-        alt_text: `${tributeData.name} tribute profile image`,
-        caption: "Contributor profile photograph",
-        object_position: sanitizeObjectPosition(tributeData.profileImagePosition),
-        sort_order: 0,
-        status: "pending",
-        is_profile: true,
-      });
+      await service
+        .from("media_items")
+        .update({
+          tribute_id: tribute.id,
+          media_role: "profile",
+          associated_entity_type: "tribute",
+          associated_entity_id: tribute.id,
+          title: profileRecord.id,
+        })
+        .eq("id", tributeData.profileMediaId);
       await service
         .from("tributes")
         .update({
-          profile_image_bucket: profileUpload.upload?.storage_bucket,
-          profile_image_path: profileUpload.upload?.storage_path,
+          profile_media_id: tributeData.profileMediaId,
           profile_image_position: sanitizeObjectPosition(tributeData.profileImagePosition),
         })
         .eq("id", tribute.id);
     }
 
-    if (additionalImages.length) {
-      const records: Array<Record<string, unknown>> = [];
-      for (const [index, file] of additionalImages.entries()) {
-        const upload = await uploadTributeImage(`tributes/${tribute.id}/media`, file);
-        if (upload.error) {
-          return NextResponse.json({ errors: [upload.error] }, { status: 400 });
-        }
-        const meta = additionalMeta[index] || {};
-        records.push({
-          tribute_id: tribute.id,
-          storage_bucket: upload.upload?.storage_bucket,
-          storage_path: upload.upload?.storage_path,
-          media_type: "image",
-          alt_text: meta.altText || `Tribute photograph shared by ${tributeData.name}`,
-          caption: meta.caption || null,
-          object_position: sanitizeObjectPosition(meta.objectPosition),
-          sort_order: Number(meta.sortOrder || index),
-          status: "pending",
-          is_profile: false,
-        });
-      }
-      if (records.length) {
-        await service.from("tribute_media").insert(records);
+    if (tributeData.uploadedMedia.length) {
+      for (const item of tributeData.uploadedMedia) {
+        await service
+          .from("media_items")
+          .update({
+            tribute_id: tribute.id,
+            media_role: "attachment",
+            associated_entity_type: "tribute",
+            associated_entity_id: tribute.id,
+            caption: item.caption || null,
+            alt_text: item.altText || `Tribute media shared by ${tributeData.name}`,
+            display_order: item.sortOrder,
+            featured: item.sortOrder === 0,
+          })
+          .eq("id", item.mediaId);
       }
     }
+    await finaliseUploadSession(session.id);
     revalidateTag("tributes", "max");
     return NextResponse.json({ ok: true, status: "pending", reference }, { status: 202 });
   }
@@ -251,27 +160,40 @@ export async function POST(request: Request) {
 
   if (type === "media") {
     const mediaData = result.data as MediaSubmissionData;
-    const files = formData.getAll("uploads").filter((item): item is File => item instanceof File && item.size > 0);
-    const uploadResult = await uploadPrivateFiles(`gallery/${reference}`, files);
-    if (uploadResult.errors.length) {
-      return NextResponse.json({ errors: uploadResult.errors }, { status: 400 });
+    const sessionToken = String(formData.get("uploadSessionToken") || "");
+    const session = await getUploadSessionByToken({
+      token: sessionToken,
+      request,
+      purpose: "gallery",
+    });
+    if (!session) {
+      return NextResponse.json({ errors: ["Your upload session is invalid or has expired."] }, { status: 403 });
     }
-    const { error } = await service.from("media_items").insert(
-      uploadResult.uploads.map((upload, index) => ({
-        ...upload,
-        contributor_name: mediaData.contributor,
-        caption: mediaData.caption,
-        gallery_album_slug: mediaData.category.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-        media_category: mediaData.category,
-        moderation_status: "pending",
-        featured: false,
-        display_order: index + 1,
-      })),
-    );
+    if (!mediaData.uploadedMediaIds.length) {
+      return NextResponse.json({ errors: ["Please finish uploading your media before submitting the form."] }, { status: 400 });
+    }
+    await assertMediaBelongsToSession({ sessionId: session.id, mediaIds: mediaData.uploadedMediaIds });
+    const normalizedCategory = mediaData.category.trim();
+    const payload = {
+      contributor_name: mediaData.contributor,
+      caption: mediaData.caption,
+      gallery_album_slug: null,
+      gallery_album_title: null,
+      gallery_category_slug: null,
+      gallery_category_title: null,
+      media_category: normalizedCategory || null,
+      moderation_status: "pending",
+      featured: false,
+      submission_reference: reference,
+      associated_entity_type: "gallery_submission",
+      upload_session_id: session.id,
+    };
+    const { error } = await service.from("media_items").update(payload).in("id", mediaData.uploadedMediaIds);
     if (error) {
       console.error("MEDIA_SUBMISSION_CREATE_FAILED", { code: error.code, message: error.message, reference });
       return createSubmissionFailureResponse("We could not submit your media right now. Please try again shortly.");
     }
+    await finaliseUploadSession(session.id);
     return NextResponse.json({ ok: true, status: "pending", reference }, { status: 202 });
   }
 

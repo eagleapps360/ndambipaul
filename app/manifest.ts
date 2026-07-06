@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Pa Ndambi Paul Angemba Memorial",
-    short_name: "Pa Ndambi Memorial",
-    description: "Celebrating the Life and Legacy of Pa Ndambi Paul Angemba",
+    name: "Ndambi - Family of Virtue",
+    short_name: "Ndambi - Family of Virtue",
+    description: "Ndambi - Family of Virtue",
     start_url: "/",
     display: "standalone",
     background_color: "#ffffff",

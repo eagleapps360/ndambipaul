@@ -284,14 +284,34 @@ async function createSignedUrls(items: MediaItem[]) {
   );
 }
 
+async function resolveMixedMediaUrl(input: {
+  storageDriver?: string | null;
+  publicUrl?: string | null;
+  displayUrl?: string | null;
+  thumbnailUrl?: string | null;
+  storageBucket?: string | null;
+  storagePath?: string | null;
+  fallback: string;
+}) {
+  if (input.storageDriver === "namecheap-filesystem") {
+    return input.displayUrl || input.publicUrl || input.thumbnailUrl || input.fallback;
+  }
+  if (input.storageBucket && input.storagePath) {
+    const service = createServiceRoleSupabaseClient();
+    const { data } = await service.storage.from(input.storageBucket).createSignedUrl(input.storagePath, 60 * 60);
+    return data?.signedUrl || input.fallback;
+  }
+  return input.publicUrl || input.displayUrl || input.thumbnailUrl || input.fallback;
+}
+
 async function getApprovedTributeMediaMap(tributeIds: string[]) {
   if (!isSupabaseConfigured() || tributeIds.length === 0) {
     return new Map<string, TributeImage[]>();
   }
 
   try {
-    const supabase = createPublicSupabaseClient();
-    const { data, error } = await supabase
+    const supabase = createServiceRoleSupabaseClient();
+    const legacyTributeQuery = supabase
       .from("tribute_media")
       .select("id, tribute_id, storage_bucket, storage_path, alt_text, caption, object_position, sort_order, status, archived_at")
       .in("tribute_id", tributeIds)
@@ -299,27 +319,68 @@ async function getApprovedTributeMediaMap(tributeIds: string[]) {
       .is("archived_at", null)
       .eq("is_profile", false)
       .order("sort_order");
-    if (error) throw error;
-    const records = (data || []).map((row, index) => ({
-      id: row.id,
-      tributeId: row.tribute_id,
-      url: row.storage_bucket && row.storage_path ? `private:${row.storage_bucket}:${row.storage_path}` : getGalleryFallbackImage(index),
-      altText: row.alt_text || "Tribute photograph",
-      caption: row.caption,
-      objectPosition: row.object_position || "50% 50%",
-      sortOrder: row.sort_order || 0,
-    }));
-    const service = createServiceRoleSupabaseClient();
-    const signed = await Promise.all(
-      records.map(async (record) => {
-        if (!record.url.startsWith("private:")) return record;
-        const [, bucket, ...rest] = record.url.split(":");
-        const filePath = rest.join(":");
-        const { data: signedUrl } = await service.storage.from(bucket).createSignedUrl(filePath, 60 * 60);
-        return { ...record, url: signedUrl?.signedUrl || record.url };
-      }),
-    );
-    return signed.reduce((map, row) => {
+    const createMediaQuery = (filterAttachmentRole: boolean) => {
+      let query = supabase
+        .from("media_items")
+        .select("*")
+        .in("tribute_id", tributeIds)
+        .eq("moderation_status", "approved")
+        .is("archived_at", null)
+        .not("published_at", "is", null);
+      if (filterAttachmentRole) {
+        query = query.eq("media_role", "attachment");
+      }
+      return query.order("display_order");
+    };
+    const [{ data: tributeRows, error: tributeError }, initialMediaResult] = await Promise.all([
+      legacyTributeQuery,
+      createMediaQuery(true),
+    ]);
+    let mediaRows = initialMediaResult.data;
+    let mediaError = initialMediaResult.error;
+    if (mediaError?.code === "42703") {
+      const fallbackMediaResult = await createMediaQuery(false);
+      mediaRows = fallbackMediaResult.data;
+      mediaError = fallbackMediaResult.error;
+    }
+    if (tributeError) throw tributeError;
+    if (mediaError) throw mediaError;
+    const records = [
+      ...((tributeRows || []).map((row, index) => ({
+        id: row.id,
+        tributeId: row.tribute_id,
+        altText: row.alt_text || "Tribute photograph",
+        caption: row.caption,
+        objectPosition: row.object_position || "50% 50%",
+        sortOrder: row.sort_order || 0,
+        resolver: () =>
+          resolveMixedMediaUrl({
+            storageBucket: row.storage_bucket,
+            storagePath: row.storage_path,
+            fallback: getGalleryFallbackImage(index),
+          }),
+      })) || []),
+      ...((mediaRows || []).map((row, index) => ({
+        id: row.id,
+        tributeId: row.tribute_id,
+        altText: row.alt_text || "Tribute media",
+        caption: row.caption,
+        objectPosition: "50% 50%",
+        sortOrder: row.display_order || 0,
+        resolver: () =>
+          resolveMixedMediaUrl({
+            storageDriver: row.storage_driver,
+            publicUrl: row.public_url,
+            displayUrl: row.display_url,
+            thumbnailUrl: row.thumbnail_url,
+            storageBucket: row.storage_bucket,
+            storagePath: row.original_storage_path,
+            fallback: getGalleryFallbackImage(index),
+          }),
+      })) || []),
+    ];
+    const resolved = await Promise.all(records.map(async (record) => ({ ...record, url: await record.resolver() })));
+    return resolved.reduce((map, row) => {
       const list = map.get(row.tributeId) || [];
       list.push({
         id: row.id,
@@ -335,6 +396,41 @@ async function getApprovedTributeMediaMap(tributeIds: string[]) {
   } catch (error) {
     logPublicLoaderError("Failed to load approved tribute media", error);
     return new Map<string, TributeImage[]>();
+  }
+}
+
+async function getApprovedTributeProfileMap(profileMediaIds: string[]) {
+  if (!isSupabaseConfigured() || profileMediaIds.length === 0) {
+    return new Map<string, { url: string; objectPosition: string }>();
+  }
+  try {
+    const supabase = createServiceRoleSupabaseClient();
+    const { data, error } = await supabase
+      .from("media_items")
+      .select("*")
+      .in("id", profileMediaIds);
+    if (error) throw error;
+    const entries = await Promise.all(
+      (data || []).map(async (row, index) => [
+        row.id,
+        {
+          url: await resolveMixedMediaUrl({
+            storageDriver: row.storage_driver,
+            publicUrl: row.public_url,
+            displayUrl: row.display_url,
+            thumbnailUrl: row.thumbnail_url,
+            storageBucket: row.storage_bucket,
+            storagePath: row.original_storage_path,
+            fallback: getGalleryFallbackImage(index),
+          }),
+          objectPosition: "50% 50%",
+        },
+      ] as const),
+    );
+    return new Map(entries);
+  } catch (error) {
+    logPublicLoaderError("Failed to load approved tribute profile media", error);
+    return new Map<string, { url: string; objectPosition: string }>();
   }
 }
 
@@ -377,9 +473,12 @@ export async function getApprovedTributesUncached(): Promise<Tribute[]> {
     if (error) throw error;
     const rows = data || [];
     const mediaMap = await getApprovedTributeMediaMap(rows.map((row) => row.id));
+    const profileMediaMap = await getApprovedTributeProfileMap(rows.map((row) => row.profile_media_id).filter(Boolean));
     return Promise.all(
       rows.map(async (row) => {
-        const profileImage = await resolvePublicTributeProfileImage(row.profile_media_url || null);
+        const profileImage =
+          (row.profile_media_id ? profileMediaMap.get(row.profile_media_id) : null) ||
+          (await resolvePublicTributeProfileImage(row.profile_media_url || null));
         return {
           id: row.id,
           slug: row.slug,
@@ -431,7 +530,10 @@ export async function getTributeBySlug(slug: string): Promise<Tribute | null> {
     if (error) throw error;
     if (!data) return null;
     const mediaMap = await getApprovedTributeMediaMap([data.id]);
-    const profileImage = await resolvePublicTributeProfileImage(data.profile_media_url || null);
+    const profileMediaMap = await getApprovedTributeProfileMap(data.profile_media_id ? [data.profile_media_id] : []);
+    const profileImage =
+      (data.profile_media_id ? profileMediaMap.get(data.profile_media_id) : null) ||
+      (await resolvePublicTributeProfileImage(data.profile_media_url || null));
     return {
       id: data.id,
       slug: data.slug,
@@ -472,6 +574,9 @@ export async function getPublishedGalleryUncached(): Promise<MediaItem[]> {
       .from("public_media_gallery")
       .select("*")
       .order("featured", { ascending: false })
+      .order("featured_position", { ascending: true })
+      .order("album_position", { ascending: true })
+      .order("category_position", { ascending: true })
       .order("display_order", { ascending: true });
     if (error) throw error;
     const mapped = (data || []).map((row, index) => ({
@@ -479,6 +584,7 @@ export async function getPublishedGalleryUncached(): Promise<MediaItem[]> {
       tributeId: row.tribute_id,
       albumSlug: row.gallery_album_slug,
       albumTitle: row.gallery_album_title,
+      categorySlug: row.gallery_category_slug,
       category: row.media_category,
       kind: row.media_type,
       title: row.title || row.caption || row.gallery_album_title,
@@ -486,8 +592,8 @@ export async function getPublishedGalleryUncached(): Promise<MediaItem[]> {
       altText: row.alt_text || row.caption || row.title || "",
       contributor: row.contributor_name,
       date: row.published_at || row.created_at,
-      posterUrl: normalizeImageUrl(row.poster_url || row.thumbnail_url || row.original_url, getGalleryFallbackImage(index)),
-      publicUrl: normalizeImageUrl(row.original_url || row.poster_url || row.thumbnail_url, getGalleryFallbackImage(index)),
+      posterUrl: normalizeImageUrl(row.poster_url || row.thumbnail_url || row.display_url || row.public_url || row.original_url, getGalleryFallbackImage(index)),
+      publicUrl: normalizeImageUrl(row.display_url || row.public_url || row.original_url || row.poster_url || row.thumbnail_url, getGalleryFallbackImage(index)),
       approved: true,
       featured: row.featured,
       mimeType: row.mime_type,

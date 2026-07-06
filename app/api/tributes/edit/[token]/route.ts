@@ -3,29 +3,9 @@ import { createServiceRoleSupabaseClient } from "@/lib/supabase";
 import { applyRateLimit } from "@/lib/rate-limit";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getTributeEditTokenRecord, createTributeRevision, consumeTributeEditToken } from "@/lib/tribute-edit";
-import { inspectFiles } from "@/lib/uploads";
 import { sanitizeObjectPosition } from "@/lib/tribute-helpers";
-
-async function uploadPendingImage(folder: string, file: File) {
-  const inspected = await inspectFiles([file]);
-  if (inspected.errors.length) {
-    return { error: inspected.errors[0], upload: null as null | { storage_bucket: string; storage_path: string } };
-  }
-  const item = inspected.metadata[0];
-  if (!item || item.kind !== "image") {
-    return { error: "Only image uploads are supported.", upload: null };
-  }
-  const service = createServiceRoleSupabaseClient();
-  const filePath = `${folder}/${Date.now()}-${item.file.name.replace(/\s+/g, "-")}`;
-  const result = await service.storage.from("memorial-private-submissions").upload(filePath, item.file, {
-    contentType: item.mimeType,
-    upsert: false,
-  });
-  if (result.error) {
-    return { error: result.error.message, upload: null };
-  }
-  return { error: null, upload: { storage_bucket: "memorial-private-submissions", storage_path: filePath } };
-}
+import { assertMediaBelongsToSession, finaliseUploadSession, getUploadSessionByToken } from "@/lib/upload-sessions";
+import { validateTributeEditForm } from "@/lib/validation";
 
 export async function POST(request: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -44,67 +24,75 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
   }
 
   const formData = await request.formData();
-  const name = String(formData.get("name") || "").trim();
-  const relationship = String(formData.get("relationship") || "").trim();
-  const location = String(formData.get("location") || "").trim();
-  const message = String(formData.get("message") || "").trim();
-  const profileImagePosition = sanitizeObjectPosition(String(formData.get("profileImagePosition") || "50% 50%"));
-  if (!name || !relationship || message.length < 24) {
-    return NextResponse.json({ errors: ["Please complete the required fields before submitting your update."] }, { status: 400 });
+  const validation = validateTributeEditForm(formData);
+  if (!validation.ok) {
+    return NextResponse.json({ errors: validation.errors }, { status: 400 });
   }
+
+  const payload = validation.data;
+  const session = await getUploadSessionByToken({
+    token: payload.uploadSessionToken,
+    request,
+    purpose: "tribute-edit",
+  });
+  if (!session) {
+    return NextResponse.json({ errors: ["Your upload session is invalid or has expired."] }, { status: 403 });
+  }
+
+  const linkedIds = [...new Set([...(payload.profileMediaId ? [payload.profileMediaId] : []), ...payload.uploadedMedia.map((item) => item.mediaId)])];
+  const sessionMedia = await assertMediaBelongsToSession({ sessionId: session.id, mediaIds: linkedIds });
+  const mediaById = new Map(sessionMedia.map((item) => [item.id, item]));
 
   const revisionId = await createTributeRevision({
     tributeId: tokenRecord.tribute_id,
-    name,
-    relationship,
-    location,
-    message,
-    profileImagePosition,
+    name: payload.name,
+    relationship: payload.relationship,
+    location: payload.location,
+    message: payload.message,
+    profileImagePosition: payload.profileImagePosition,
   });
 
   const service = createServiceRoleSupabaseClient();
-  const profileImage = formData.get("profileImage");
-  if (profileImage instanceof File && profileImage.size > 0) {
-    const uploaded = await uploadPendingImage(`tributes/${tokenRecord.tribute_id}/pending/${revisionId}/profile`, profileImage);
-    if (uploaded.error) {
-      return NextResponse.json({ errors: [uploaded.error] }, { status: 400 });
+
+  if (payload.profileMediaId) {
+    const profileMedia = mediaById.get(payload.profileMediaId);
+    if (!profileMedia || profileMedia.media_type !== "image") {
+      return NextResponse.json({ errors: ["The replacement profile image must be an uploaded image."] }, { status: 400 });
     }
     await service
       .from("tribute_revisions")
       .update({
-        proposed_profile_image_bucket: uploaded.upload?.storage_bucket,
-        proposed_profile_image_path: uploaded.upload?.storage_path,
+        replacement_profile_media_id: payload.profileMediaId,
+        proposed_profile_image_position: sanitizeObjectPosition(payload.profileImagePosition),
       })
       .eq("id", revisionId);
   }
 
-  const additionalImages = formData.getAll("additionalImages").filter((item): item is File => item instanceof File && item.size > 0);
-  const additionalMeta = JSON.parse(String(formData.get("additionalImageMeta") || "[]")) as Array<{
-    caption?: string;
-    altText?: string;
-    objectPosition?: string;
-    sortOrder?: number;
-  }>;
-
-  for (const [index, file] of additionalImages.entries()) {
-    const uploaded = await uploadPendingImage(`tributes/${tokenRecord.tribute_id}/pending/${revisionId}/media`, file);
-    if (uploaded.error) {
-      return NextResponse.json({ errors: [uploaded.error] }, { status: 400 });
+  if (payload.uploadedMedia.length) {
+    for (const item of payload.uploadedMedia) {
+      await service
+        .from("media_items")
+        .update({
+          associated_entity_type: "tribute_revision",
+          associated_entity_id: revisionId,
+          media_role: "attachment",
+          caption: item.caption || null,
+          alt_text: item.altText || `Tribute media shared by ${payload.name}`,
+          display_order: item.sortOrder,
+        })
+        .eq("id", item.mediaId);
     }
-    const meta = additionalMeta[index] || {};
-    await service.from("tribute_revision_media").insert({
-      revision_id: revisionId,
-      storage_bucket: uploaded.upload?.storage_bucket,
-      storage_path: uploaded.upload?.storage_path,
-      media_type: "image",
-      alt_text: meta.altText || `Tribute photograph shared by ${name}`,
-      caption: meta.caption || null,
-      object_position: sanitizeObjectPosition(meta.objectPosition),
-      sort_order: Number(meta.sortOrder || index),
-      status: "pending",
-    });
   }
 
+  await service
+    .from("tribute_revisions")
+    .update({
+      removed_media_ids: payload.removedMediaIds,
+      upload_session_id: session.id,
+    })
+    .eq("id", revisionId);
+
+  await finaliseUploadSession(session.id);
   await consumeTributeEditToken(tokenRecord.id);
   return NextResponse.json({ ok: true, status: "pending-review" }, { status: 202 });
 }

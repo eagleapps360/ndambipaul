@@ -2,7 +2,8 @@ import { cache } from "react";
 import { createServerSupabaseClient, createServiceRoleSupabaseClient } from "@/lib/supabase";
 import { demoAuditLog, demoBiographySections, demoCoordinatorGroups, demoLivestreams, demoMediaItems, demoProgrammeEvents, demoSiteSettings, demoTeams, demoTimeline, demoTributes } from "@/lib/demo-content";
 import { canManageAdminUsers, canManageContent, canManageFinance, canManageModeration, type AdminProfile } from "@/lib/auth";
-import { isSupabaseConfigured } from "@/lib/env";
+import { getMediaStorageEnv, isSupabaseConfigured } from "@/lib/env";
+import { signPayload } from "@/lib/media-storage/security";
 import { adminSections } from "@/lib/ui-config";
 
 export type DashboardData = {
@@ -152,7 +153,7 @@ export const getAdminDashboardData = cache(async (): Promise<DashboardData> => {
 });
 
 export function getVisibleAdminSections(profile: AdminProfile) {
-  return adminSections.filter((section) => section.roles.includes(profile.role));
+  return adminSections.filter((section) => section.roles.includes(profile.role) && section.slug !== "livestreams");
 }
 
 export async function getAdminMediaPreviewUrl(bucket: string | null, path: string | null) {
@@ -162,9 +163,18 @@ export async function getAdminMediaPreviewUrl(bucket: string | null, path: strin
   return data?.signedUrl || null;
 }
 
-export async function getAdminMediaPreviewMap(records: Array<{ id: string; storage_bucket?: string | null; original_storage_path?: string | null; poster_storage_path?: string | null; storage_path?: string | null }>) {
+function getFilesystemPreviewUrl(mediaId: string) {
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const token = signPayload({ mediaId, expiresAt }, getMediaStorageEnv().previewSigningSecret);
+  return `/api/admin/media/${mediaId}/preview?token=${encodeURIComponent(token)}`;
+}
+
+export async function getAdminMediaPreviewMap(records: Array<{ id: string; storage_driver?: string | null; private_path?: string | null; storage_bucket?: string | null; original_storage_path?: string | null; poster_storage_path?: string | null; storage_path?: string | null }>) {
   const entries = await Promise.all(
     records.map(async (record) => {
+      if (record.storage_driver === "namecheap-filesystem" && record.private_path) {
+        return [record.id, getFilesystemPreviewUrl(record.id)] as const;
+      }
       const preview =
         (await getAdminMediaPreviewUrl(record.storage_bucket || null, record.poster_storage_path || null)) ||
         (await getAdminMediaPreviewUrl(record.storage_bucket || null, record.storage_path || null)) ||
@@ -240,7 +250,17 @@ export async function getTributeAdminDetail(id: string) {
   return { tribute, media: [...(tributeMedia || []), ...(legacyMedia || [])], revisions: revisions || [] };
 }
 
-export async function getMediaAdminData(filters?: { status?: string; kind?: string; q?: string } & AdminPaginationInput) {
+export async function getMediaAdminData(
+  filters?: {
+    status?: string;
+    kind?: string;
+    q?: string;
+    assignment?: "all" | "unassigned" | "album" | "category";
+    album?: string;
+    category?: string;
+    sort?: "newest" | "oldest";
+  } & AdminPaginationInput,
+) {
   if (!isSupabaseConfigured()) {
     return paginateArray(demoMediaItems, filters);
   }
@@ -249,10 +269,29 @@ export async function getMediaAdminData(filters?: { status?: string; kind?: stri
   const pageSize = clampPageSize(filters?.pageSize);
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
-  let query = supabase.from("media_items").select("*", { count: "exact" }).order("created_at", { ascending: false });
+  let query = supabase
+    .from("media_items")
+    .select("*", { count: "exact" })
+    .order("created_at", { ascending: filters?.sort === "oldest" });
   if (filters?.status && filters.status !== "all") query = query.eq("moderation_status", filters.status);
   if (filters?.kind && filters.kind !== "all") query = query.eq("media_type", filters.kind);
-  if (filters?.q) query = query.ilike("contributor_name", `%${filters.q}%`);
+  if (filters?.assignment && filters.assignment !== "all") {
+    const assignment = filters.assignment;
+    if (assignment === "unassigned") {
+      query = query.is("gallery_album_slug", null).is("gallery_category_slug", null);
+    } else if (assignment === "album") {
+      query = query.not("gallery_album_slug", "is", null);
+    } else if (assignment === "category") {
+      query = query.not("gallery_category_slug", "is", null);
+    }
+  }
+  if (filters?.album && filters.album !== "all") {
+    query = query.eq("gallery_album_slug", filters.album);
+  }
+  if (filters?.category && filters.category !== "all") {
+    query = query.eq("gallery_category_slug", filters.category);
+  }
+  if (filters?.q) query = query.or(`contributor_name.ilike.%${filters.q}%,title.ilike.%${filters.q}%,caption.ilike.%${filters.q}%`);
   const { data, count } = await query.range(from, to);
   return {
     rows: data || [],
@@ -265,14 +304,53 @@ export async function getMediaAdminData(filters?: { status?: string; kind?: stri
 
 export async function getGalleryAdminData() {
   if (!isSupabaseConfigured()) {
-    return { albums: [], media: demoMediaItems };
+    return { albums: [], categories: [], media: demoMediaItems };
   }
   const supabase = await createServerSupabaseClient();
-  const [{ data: albums }, { data: media }] = await Promise.all([
+  const [{ data: albums }, { data: categories }, { data: media }] = await Promise.all([
     supabase.from("gallery_albums").select("*").order("display_order"),
-    supabase.from("media_items").select("id, title, gallery_album_slug, moderation_status, featured").eq("moderation_status", "approved"),
+    supabase.from("gallery_categories").select("*").order("display_order"),
+    supabase
+      .from("media_items")
+      .select("id, title, gallery_album_slug, gallery_category_slug, media_category, moderation_status, featured, album_position, category_position, featured_position")
+      .neq("moderation_status", "archived"),
   ]);
-  return { albums: albums || [], media: media || [] };
+  return { albums: albums || [], categories: categories || [], media: media || [] };
+}
+
+export async function getApprovedMediaOptions(filters?: { kind?: "image" | "video" | "document" | "all" }) {
+  if (!isSupabaseConfigured()) {
+    return demoMediaItems
+      .filter((item) => item.approved)
+      .map((item) => ({
+        id: item.id,
+        title: item.title || item.caption || item.id,
+        kind: item.kind || "image",
+        status: "approved",
+        previewUrl: item.posterUrl || item.publicUrl || null,
+        publicUrl: item.publicUrl || item.posterUrl || null,
+      }));
+  }
+  const supabase = await createServerSupabaseClient();
+  let query = supabase
+    .from("media_items")
+    .select("*")
+    .eq("moderation_status", "approved")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (filters?.kind && filters.kind !== "all") {
+    query = query.eq("media_type", filters.kind);
+  }
+  const { data } = await query;
+  const previewMap = await getAdminMediaPreviewMap((data || []) as any);
+  return (data || []).map((item: any) => ({
+    id: item.id,
+    title: item.title || item.original_file_name || item.caption || item.id,
+    kind: item.media_type || "image",
+    status: item.moderation_status || "approved",
+    previewUrl: previewMap.get(item.id) || item.display_url || item.thumbnail_url || item.public_url || item.poster_url || null,
+    publicUrl: item.display_url || item.thumbnail_url || item.public_url || item.poster_url || null,
+  }));
 }
 
 export async function getProgrammeAdminData() {

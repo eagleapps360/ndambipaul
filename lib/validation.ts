@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DONATION_CURRENCY, MAX_DONATION_AMOUNT, MIN_DONATION_AMOUNT } from "@/lib/payments/currency";
 import { DONATION_METHOD_VALUES } from "@/lib/payments/donation-methods";
 import { inspectFiles } from "@/lib/uploads";
+import { uploadLimits } from "@/lib/env";
 import { buildObjectPosition, normalizeEmail, sanitizeObjectPosition } from "@/lib/tribute-helpers";
 
 export type SubmissionType = "tribute" | "team" | "media";
@@ -19,6 +20,15 @@ export type TributeSubmissionData = {
   email: string;
   phone: string;
   message: string;
+  uploadSessionToken: string;
+  profileMediaId: string | null;
+  uploadedMedia: Array<{
+    mediaId: string;
+    caption: string;
+    altText: string;
+    objectPosition: string;
+    sortOrder: number;
+  }>;
   profileImagePosition: string;
   additionalImageMeta: Array<{
     clientId: string;
@@ -27,6 +37,24 @@ export type TributeSubmissionData = {
     objectPosition: string;
     sortOrder: number;
   }>;
+};
+
+export type TributeEditSubmissionData = {
+  name: string;
+  relationship: string;
+  location: string;
+  message: string;
+  uploadSessionToken: string;
+  profileMediaId: string | null;
+  uploadedMedia: Array<{
+    mediaId: string;
+    caption: string;
+    altText: string;
+    objectPosition: string;
+    sortOrder: number;
+  }>;
+  removedMediaIds: string[];
+  profileImagePosition: string;
 };
 
 export type TributeInsertData = {
@@ -70,6 +98,7 @@ export type MediaSubmissionData = {
   contributor: string;
   category: string;
   caption: string;
+  uploadedMediaIds: string[];
 };
 
 export function sanitizeText(input: FormDataEntryValue | null) {
@@ -154,7 +183,7 @@ const teamSchema = z.object({
 
 const mediaSchema = z.object({
   contributor: z.string().min(2, "Please tell us who is contributing these files."),
-  category: z.string().min(2, "Please choose an album or category."),
+  category: z.string().optional().default(""),
   caption: z.string().min(8, "Please add a short caption."),
   consent: z.literal(true, {
     message: "Please confirm that you have rights to share these files.",
@@ -265,6 +294,8 @@ export async function validateTributeForm(formData: FormData): Promise<Validatio
     phone: sanitizeText(formData.get("phone")),
     message: sanitizeText(formData.get("message")),
     profileImagePosition: sanitizeObjectPosition(sanitizeText(formData.get("profileImagePosition")) || buildObjectPosition(50, 50)),
+    uploadSessionToken: sanitizeText(formData.get("uploadSessionToken")),
+    profileMediaId: sanitizeText(formData.get("profileMediaId")) || null,
     additionalImageMeta: parsedImageMeta,
     consent: formData.get("consent") === "on",
   };
@@ -276,23 +307,121 @@ export async function validateTributeForm(formData: FormData): Promise<Validatio
     errors.push("CAPTCHA verification is required.");
   }
 
-  const profileImage = formData.get("profileImage");
-  const additionalImages = formData.getAll("additionalImages").filter((item): item is File => item instanceof File && item.size > 0);
-  const uploads = [
-    ...(profileImage instanceof File && profileImage.size > 0 ? [profileImage] : []),
-    ...additionalImages,
-  ];
-  if (additionalImages.length > 6) {
+  let uploadedMedia: TributeSubmissionData["uploadedMedia"] = [];
+  try {
+    const parsed = JSON.parse(String(formData.get("uploadedTributeMedia") || "[]"));
+    const validated = z
+      .array(
+        z.object({
+          mediaId: z.string().uuid(),
+          caption: z.string().optional().default(""),
+          altText: z.string().optional().default(""),
+          objectPosition: z.string().min(3),
+          sortOrder: z.number().int().min(0),
+        }),
+      )
+      .safeParse(parsed);
+    if (validated.success) {
+      uploadedMedia = validated.data.map((item) => ({
+        mediaId: item.mediaId,
+        caption: item.caption || "",
+        altText: item.altText || "",
+        objectPosition: sanitizeObjectPosition(item.objectPosition),
+        sortOrder: item.sortOrder,
+      }));
+    }
+  } catch {
+    uploadedMedia = [];
+  }
+
+  if (!payload.uploadSessionToken) {
+    errors.push("Your upload session has expired. Please refresh and try again.");
+  }
+  if (uploadedMedia.length > 6) {
     errors.push("Please upload no more than 6 additional tribute photographs.");
   }
-  const inspected = await inspectFiles(uploads);
-  errors.push(...inspected.errors);
 
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    data: payload,
+    data: {
+      ...payload,
+      uploadedMedia,
+    },
   };
+}
+
+export function validateTributeEditForm(formData: FormData): ValidationResult<TributeEditSubmissionData> {
+  const name = sanitizeText(formData.get("name"));
+  const relationship = sanitizeText(formData.get("relationship"));
+  const location = sanitizeText(formData.get("location"));
+  const message = sanitizeText(formData.get("message"));
+  const uploadSessionToken = sanitizeText(formData.get("uploadSessionToken"));
+  const profileMediaId = sanitizeText(formData.get("profileMediaId")) || null;
+  const profileImagePosition = sanitizeObjectPosition(sanitizeText(formData.get("profileImagePosition")) || "50% 50%");
+
+  const errors: string[] = [];
+  if (!name || !relationship || message.length < 24) {
+    errors.push("Please complete the required fields before submitting your update.");
+  }
+  if (!uploadSessionToken) {
+    errors.push("Your upload session has expired. Please refresh and try again.");
+  }
+
+  let uploadedMedia: TributeEditSubmissionData["uploadedMedia"] = [];
+  try {
+    const parsed = JSON.parse(String(formData.get("uploadedTributeMedia") || "[]"));
+    const validated = z
+      .array(
+        z.object({
+          mediaId: z.string().uuid(),
+          caption: z.string().optional().default(""),
+          altText: z.string().optional().default(""),
+          objectPosition: z.string().min(3),
+          sortOrder: z.number().int().min(0),
+        }),
+      )
+      .safeParse(parsed);
+    if (validated.success) {
+      uploadedMedia = validated.data.map((item) => ({
+        mediaId: item.mediaId,
+        caption: item.caption || "",
+        altText: item.altText || "",
+        objectPosition: sanitizeObjectPosition(item.objectPosition),
+        sortOrder: item.sortOrder,
+      }));
+    }
+  } catch {
+    uploadedMedia = [];
+  }
+
+  let removedMediaIds: string[] = [];
+  try {
+    const parsed = JSON.parse(String(formData.get("removedMediaIds") || "[]"));
+    const validated = z.array(z.string().uuid()).safeParse(parsed);
+    if (validated.success) {
+      removedMediaIds = validated.data;
+    }
+  } catch {
+    removedMediaIds = [];
+  }
+
+  return errors.length
+    ? { ok: false, errors }
+    : {
+        ok: true,
+        data: {
+          name,
+          relationship,
+          location,
+          message,
+          uploadSessionToken,
+          profileMediaId,
+          uploadedMedia,
+          removedMediaIds,
+          profileImagePosition,
+        },
+      };
 }
 
 export function buildTributeInsert(data: TributeSubmissionData, reference: string): TributeInsertData {
@@ -368,13 +497,22 @@ export async function validateMediaForm(formData: FormData): Promise<ValidationR
   const parsed = mediaSchema.safeParse(payload);
   const errors = errorsFromResult(parsed);
 
+  const uploadedMediaIds = JSON.parse(String(formData.get("uploadedMedia") || "[]")) as string[];
   const uploads = formData.getAll("uploads").filter((item): item is File => item instanceof File && item.size > 0);
-  if (!uploads.length) {
-    errors.push("Please choose at least one photo or video.");
+  if (!uploadedMediaIds.length && !uploads.length) {
+    errors.push("Please choose and upload at least one photo, video, or PDF.");
+  }
+  if (uploadedMediaIds.length > uploadLimits.filesPerSubmission) {
+    errors.push(`You can upload up to ${uploadLimits.filesPerSubmission} files in one submission.`);
+  }
+  if (uploads.length > uploadLimits.filesPerSubmission) {
+    errors.push(`You can upload up to ${uploadLimits.filesPerSubmission} files in one submission.`);
   }
 
-  const inspected = await inspectFiles(uploads);
-  errors.push(...inspected.errors);
+  if (uploads.length) {
+    const inspected = await inspectFiles(uploads);
+    errors.push(...inspected.errors);
+  }
 
   if (!validateCaptcha(formData)) {
     errors.push("CAPTCHA verification is required.");
@@ -386,8 +524,9 @@ export async function validateMediaForm(formData: FormData): Promise<ValidationR
         ok: true,
         data: {
           contributor: payload.contributor,
-          category: payload.category,
+          category: payload.category || "",
           caption: payload.caption,
+          uploadedMediaIds: uploadedMediaIds.filter((value) => typeof value === "string" && value.trim().length > 0),
         },
       };
 }

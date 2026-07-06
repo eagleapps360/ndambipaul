@@ -13,6 +13,7 @@ Implemented in the repository today:
 - Supabase SQL migrations for runtime content, roles, invitations, and archive integrity
 - Stripe Checkout creation plus webhook reconciliation foundation
 - Private upload handling and signed admin preview support
+- Chunked filesystem-backed gallery uploads for Namecheap-hosted media
 - Supabase verification, storage verification, and first-owner bootstrap commands
 
 Still simulated or not fully production-complete:
@@ -21,7 +22,7 @@ Still simulated or not fully production-complete:
 - No idempotent live seed script exists yet
 - CAPTCHA verification is presence-checked locally, but no live provider verification flow is implemented
 - Notification delivery is not wired to a real provider
-- Public media publication still depends on moderation data and storage setup; there is no automated derivative pipeline yet
+- Image derivatives currently fall back to validated source publication until a production-ready `sharp` deployment is confirmed on the target Namecheap Node runtime
 - No Playwright/browser E2E suite is installed yet
 
 Requires live credentials or external services:
@@ -37,7 +38,7 @@ Current production blockers:
 - `ALLOW_DEMO_MODE` must be set to `false`
 - A real Supabase project must be configured and verified
 - The first owner must be bootstrapped and included in `ADMIN_EMAIL_ALLOWLIST`
-- Storage bucket privacy must match the expected live configuration
+- Namecheap filesystem storage paths and signing secrets must be configured
 - Seed data process is still missing
 - Live CAPTCHA and notification behavior are not yet complete
 
@@ -124,10 +125,20 @@ Production requirement:
 ### Upload limits
 
 ```env
-MAX_IMAGE_UPLOAD_MB=10
-MAX_VIDEO_UPLOAD_MB=250
-MAX_DOCUMENT_UPLOAD_MB=25
+MEDIA_STORAGE_DRIVER=namecheap-filesystem
+MEDIA_STORAGE_ROOT=/home/CPANEL_USER/ndambi-media
+MEDIA_PRIVATE_ROOT=/home/CPANEL_USER/ndambi-media/private
+MEDIA_PUBLIC_ROOT=/home/CPANEL_USER/public_html/media
+MEDIA_TEMP_ROOT=/home/CPANEL_USER/ndambi-media/tmp
+NEXT_PUBLIC_MEDIA_BASE_URL=https://ndambi.org/media
+MEDIA_UPLOAD_SIGNING_SECRET=
+MEDIA_PREVIEW_SIGNING_SECRET=
+MEDIA_CHUNK_SIZE_MB=5
+MAX_IMAGE_UPLOAD_MB=20
+MAX_VIDEO_UPLOAD_MB=500
+MAX_DOCUMENT_UPLOAD_MB=30
 MAX_FILES_PER_SUBMISSION=8
+MEDIA_TEMP_RETENTION_HOURS=24
 ```
 
 ## Local development
@@ -244,6 +255,16 @@ Storage upload/access/publication checks:
 npm run verify:storage
 ```
 
+Namecheap filesystem checks:
+
+```bash
+npm run setup:namecheap-storage -- --dry-run
+npm run setup:namecheap-storage
+npm run verify:namecheap-storage
+npm run cleanup:media -- --dry-run
+npm run migrate:media-to-namecheap -- --dry-run
+```
+
 Stripe credential sanity check:
 
 ```bash
@@ -251,6 +272,37 @@ npm run verify:stripe
 ```
 
 ## Deployment notes
+
+### Namecheap setup
+
+1. Enable SSH in cPanel if the hosting plan supports it.
+2. Create the persistent private and temporary directories outside the deployed app folder.
+3. Create the public media directory under `public_html`.
+4. Apply safe permissions:
+
+```bash
+mkdir -p ~/ndambi-media/private
+mkdir -p ~/ndambi-media/tmp/uploads
+mkdir -p ~/public_html/media/images/thumbnail
+mkdir -p ~/public_html/media/images/display
+mkdir -p ~/public_html/media/images/original
+mkdir -p ~/public_html/media/videos
+mkdir -p ~/public_html/media/posters
+mkdir -p ~/public_html/media/documents
+
+chmod 700 ~/ndambi-media/private
+chmod 700 ~/ndambi-media/tmp
+chmod 755 ~/public_html/media
+find ~/public_html/media -type d -exec chmod 755 {} \;
+find ~/public_html/media -type f -exec chmod 644 {} \;
+```
+
+5. Configure the Node.js app in cPanel with the media environment variables from `.env.example`.
+6. Restart the Node.js application after changing environment variables.
+7. If a proxy or PHP receiver sits in front of Node, raise its body/upload limits to at least the configured chunk size.
+8. Verify public serving and private isolation with `npm run verify:namecheap-storage`.
+9. Migrate older Supabase-backed media with `npm run migrate:media-to-namecheap -- --dry-run` before the live run.
+10. Use SFTP rather than plain FTP for remote administration whenever SSH/SFTP is available.
 
 No platform-specific deployment manifest is committed yet. The application can be deployed to Vercel or another Node-capable environment, but production deployment should wait until all of these are true:
 

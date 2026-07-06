@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { getSupabaseEnv, isAdminEmailAllowed, isSupabaseConfigured } from "@/lib/env";
+import { getSupabaseEnv, hasAdminEmailAllowlistConfigured, isAdminEmailAllowed, isSupabaseConfigured } from "@/lib/env";
 
 type AdminLookupResult = {
   isActive: boolean;
@@ -86,9 +86,9 @@ export async function handleSupabaseAdminProxy(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  const isAllowedEmail = isAdminEmailAllowed(user.email || "");
+  const emailAllowed = hasAdminEmailAllowlistConfigured() ? isAdminEmailAllowed(user.email || "") : true;
   const adminStatus = await readAdminStatus(supabase, user.id);
-  const isAuthorized = Boolean(isAllowedEmail && adminStatus?.isActive);
+  const isAuthorized = Boolean(emailAllowed && adminStatus?.isActive);
 
   if (!isAuthorized) {
     if (isAccessDenied) {

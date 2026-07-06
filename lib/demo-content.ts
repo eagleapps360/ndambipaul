@@ -12,9 +12,9 @@ export const demoNavigation: Array<{ href: Route; label: string }> = [
 
 export const demoSiteSettings = {
   memorialName: "Pa Ndambi Paul Angemba",
-  title: "Celebrating the Life and Legacy of Pa Ndambi Paul Angemba",
+  title: "Ndambi - Family of Virtue",
   subtitle: "A life of love, wisdom, faith, and legacy.",
-  shortTitle: "Pa Ndambi Memorial",
+  shortTitle: "Ndambi - Family of Virtue",
   dates: {
     birth: "12 March 1941",
     passing: "18 May 2026",
@@ -24,7 +24,7 @@ export const demoSiteSettings = {
     kicker: "In Loving Memory",
     heading: "A father, mentor, servant and steady light to many.",
     copy:
-      "This memorial gathers the stories, programme details, livestream access and practical ways the family and community can honour Pa Ndambi with dignity and care.",
+      "This memorial gathers the stories, programme details and practical ways the family and community can honour Pa Ndambi with dignity and care.",
     biographyExcerpt:
       "Pa Ndambi Paul Angemba lived with grace, conviction and generosity. He was known for patient counsel, deep faith, careful stewardship and a home that welcomed relatives, neighbours and strangers alike.",
   },
@@ -34,15 +34,14 @@ export const demoSiteSettings = {
     "Join us in celebrating the life and legacy of Pa Ndambi Paul Angemba. View the memorial, programme and tributes.",
   seo: {
     description:
-      "Official memorial website for Pa Ndambi Paul Angemba with biography, tributes, gallery, funeral programme, livestream access, volunteer registration and donation information.",
+      "Official memorial website for Pa Ndambi Paul Angemba with biography, tributes, gallery, funeral programme, volunteer registration and donation information.",
     keywords: [
       "Pa Ndambi Paul Angemba memorial",
       "funeral programme",
       "tributes",
-      "livestream",
       "memorial donations",
     ],
-    title: "Celebrating the Life and Legacy of Pa Ndambi Paul Angemba",
+    title: "Ndambi - Family of Virtue",
   },
   venueHighlights: [
     {
@@ -68,7 +67,7 @@ export const demoSiteSettings = {
       mapUrl: "",
     },
   ],
-  livestreamFallbackMessage: "Livestream access details will appear here once the family confirms the broadcast links.",
+  livestreamFallbackMessage: "Public broadcast details are not currently published on the memorial website.",
   socialLinks: {
     whatsapp:
       "https://wa.me/237675079266?text=Join%20us%20in%20celebrating%20the%20life%20and%20legacy%20of%20Pa%20Ndambi%20Paul%20Angemba%0Ahttps%3A%2F%2Fndambi.org%2F",
@@ -670,9 +669,10 @@ export const demoAuditLog = [
 ];
 
 export const demoUploadRules = {
-  imageMaxMb: 15,
-  videoMaxMb: 150,
-  documentMaxMb: 25,
+  imageMaxMb: 20,
+  videoMaxMb: 500,
+  documentMaxMb: 30,
+  chunkSizeMb: 5,
   maxFilesPerSubmission: 8,
   acceptedImages: ["image/jpeg", "image/png", "image/webp", "image/gif"],
   acceptedVideos: ["video/mp4", "video/webm", "video/quicktime"],

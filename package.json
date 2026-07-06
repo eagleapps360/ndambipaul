@@ -2,6 +2,9 @@
   "name": "pa-ndambi-memorial",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -13,7 +16,13 @@
     "create:owner": "tsx scripts/create-owner.ts",
     "verify:supabase": "tsx scripts/verify-supabase.ts",
     "verify:storage": "tsx scripts/verify-storage.ts",
-    "verify:stripe": "tsx scripts/verify-stripe.ts"
+    "verify:stripe": "tsx scripts/verify-stripe.ts",
+    "setup:namecheap-storage": "tsx scripts/setup-namecheap-storage.ts",
+    "verify:namecheap-storage": "tsx scripts/verify-namecheap-storage.ts",
+    "cleanup:media": "tsx scripts/cleanup-media.ts",
+    "migrate:media-to-namecheap": "tsx scripts/migrate-media-to-namecheap.ts",
+    "package:namecheap": "node scripts/package-namecheap.mjs",
+    "inspect:namecheap-package": "node scripts/inspect-namecheap-package.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.0",

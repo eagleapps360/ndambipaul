@@ -1,10 +1,11 @@
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import { archiveBiographySectionAction, saveBiographySectionAction } from "@/app/admin/actions";
 import { QueryNotice } from "@/app/admin/shared";
 import { requireAdminProfile } from "@/lib/auth";
-import { getBiographyAdminData } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getBiographyAdminData } from "@/lib/admin-data";
 
 export default async function AdminBiographyPage({
   searchParams,
@@ -12,7 +13,7 @@ export default async function AdminBiographyPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [sections, query] = await Promise.all([getBiographyAdminData(), searchParams]);
+  const [sections, mediaOptions, query] = await Promise.all([getBiographyAdminData(), getApprovedMediaOptions({ kind: "image" }), searchParams]);
 
   return (
     <section className="adminPage">
@@ -56,6 +57,14 @@ export default async function AdminBiographyPage({
               Body
               <textarea name="body" rows={6} required />
             </label>
+            <AdminMediaUploadField
+              label="Biography image"
+              inputName="linked_media_id"
+              sessionInputName="linked_media_id_session_token"
+              purpose="biography-image"
+              mode="image-only"
+              options={mediaOptions}
+            />
           </AdminFormSection>
           <AdminSaveBar label="Create biography section" />
         </form>
@@ -95,6 +104,15 @@ export default async function AdminBiographyPage({
                   Body
                   <textarea name="body" rows={7} defaultValue={section.body} required />
                 </label>
+                <AdminMediaUploadField
+                  label="Biography image"
+                  inputName="linked_media_id"
+                  sessionInputName="linked_media_id_session_token"
+                  purpose="biography-image"
+                  mode="image-only"
+                  options={mediaOptions}
+                  currentValue={section.linked_media_id || ""}
+                />
               </AdminFormSection>
               <div className="adminActionRow">
                 <AdminSaveBar label="Save biography section" />

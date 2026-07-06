@@ -1,11 +1,12 @@
 import Link from "next/link";
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import AdminTable from "@/components/admin/AdminTable";
 import { saveProgrammeEventAction } from "@/app/admin/actions";
 import { QueryNotice, formatDateTime, StatusBadge } from "@/app/admin/shared";
-import { getProgrammeAdminData } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getProgrammeAdminData } from "@/lib/admin-data";
 import { requireAdminProfile } from "@/lib/auth";
 
 export default async function AdminProgrammePage({
@@ -14,7 +15,7 @@ export default async function AdminProgrammePage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [events, query] = await Promise.all([getProgrammeAdminData(), searchParams]);
+  const [events, documentOptions, query] = await Promise.all([getProgrammeAdminData(), getApprovedMediaOptions({ kind: "document" }), searchParams]);
 
   return (
     <section className="adminPage">
@@ -78,10 +79,14 @@ export default async function AdminProgrammePage({
                 Map URL
                 <input name="map_url" />
               </label>
-              <label>
-                PDF URL
-                <input name="pdf_url" />
-              </label>
+              <AdminMediaUploadField
+                label="Programme PDF"
+                inputName="pdf_media_id"
+                sessionInputName="pdf_media_id_session_token"
+                purpose="programme-document"
+                mode="pdf-only"
+                options={documentOptions}
+              />
             </div>
           </AdminFormSection>
           <AdminSaveBar label="Create event" />

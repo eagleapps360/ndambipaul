@@ -1,17 +1,79 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { getMemorialObjectPosition } from "@/lib/memorial-images";
 import type { GalleryItemPublic } from "@/lib/public-types";
 
 export default function GalleryLightbox({ items }: { items: GalleryItemPublic[] }) {
   const [active, setActive] = useState<GalleryItemPublic | null>(null);
+  const [kindFilter, setKindFilter] = useState<"all" | "image" | "video">("all");
+  const [albumFilter, setAlbumFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const albums = useMemo(
+    () =>
+      items
+        .filter((item) => item.albumSlug && item.albumTitle)
+        .map((item) => ({ slug: item.albumSlug as string, title: item.albumTitle }))
+        .filter((item, index, list) => list.findIndex((candidate) => candidate.slug === item.slug) === index),
+    [items],
+  );
+  const categories = useMemo(
+    () =>
+      items
+        .filter((item) => item.categorySlug && item.category)
+        .map((item) => ({ slug: item.categorySlug as string, title: item.category as string }))
+        .filter((item, index, list) => list.findIndex((candidate) => candidate.slug === item.slug) === index),
+    [items],
+  );
+  const filteredItems = useMemo(
+    () =>
+      items.filter((item) => {
+        if (kindFilter !== "all" && item.kind !== kindFilter) return false;
+        if (albumFilter !== "all" && item.albumSlug !== albumFilter) return false;
+        if (categoryFilter !== "all" && item.categorySlug !== categoryFilter) return false;
+        return true;
+      }),
+    [albumFilter, categoryFilter, items, kindFilter],
+  );
 
   return (
     <>
+      <div className="adminFilterBar">
+        <label>
+          All / media type
+          <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as "all" | "image" | "video")}>
+            <option value="all">All</option>
+            <option value="image">Images</option>
+            <option value="video">Videos</option>
+          </select>
+        </label>
+        <label>
+          Album
+          <select value={albumFilter} onChange={(event) => setAlbumFilter(event.target.value)}>
+            <option value="all">All Media</option>
+            {albums.map((album) => (
+              <option key={album.slug} value={album.slug}>
+                {album.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Category
+          <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+            <option value="all">All categories</option>
+            {categories.map((category) => (
+              <option key={category.slug} value={category.slug}>
+                {category.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <div className="galleryGrid">
-        {items.map((item) => (
+        {filteredItems.map((item) => (
           <button key={item.id} className="galleryCard" onClick={() => setActive(item)}>
             <div className="galleryThumb">
               <Image
@@ -26,12 +88,13 @@ export default function GalleryLightbox({ items }: { items: GalleryItemPublic[] 
             <div className="galleryMeta">
               <strong>{item.title}</strong>
               <span>
-                {item.albumTitle} · {item.contributor}
+                {(item.albumTitle || item.category || "All Media")} · {item.contributor}
               </span>
             </div>
           </button>
         ))}
       </div>
+      {!filteredItems.length ? <p className="subtle">No approved media matches the current filters yet.</p> : null}
 
       {active ? (
         <dialog className="lightbox" open aria-label={active.title}>

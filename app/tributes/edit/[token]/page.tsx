@@ -37,6 +37,12 @@ export default async function TributeEditPage({ params }: { params: Promise<{ to
     notFound();
   }
 
+  const { data: attachments } = await service
+    .from("media_items")
+    .select("id, title, media_type, caption, alt_text, public_url, display_url, thumbnail_url, moderation_status")
+    .eq("tribute_id", tokenRecord.tribute_id)
+    .in("moderation_status", ["approved", "pending"]);
+
   const profileImageUrl =
     tribute.profile_image_bucket && tribute.profile_image_path
       ? (await resolveStorageObjectUrl(tribute.profile_image_path, tribute.profile_image_bucket))?.url || null
@@ -66,6 +72,14 @@ export default async function TributeEditPage({ params }: { params: Promise<{ to
             message: tribute.tribute_message || "",
             profileImageUrl,
             profileImagePosition: tribute.profile_image_position || "50% 50%",
+            attachments: (attachments || []).map((item) => ({
+              id: item.id,
+              title: item.title || item.media_type || "Attachment",
+              kind: item.media_type || "image",
+              previewUrl: item.display_url || item.thumbnail_url || item.public_url || null,
+              caption: item.caption || null,
+              altText: item.alt_text || null,
+            })),
           }}
         />
       </section>

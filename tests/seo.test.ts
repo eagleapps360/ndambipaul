@@ -8,7 +8,7 @@ test("SEO helpers use the production domain fallback when the environment URL is
   const previous = process.env.NEXT_PUBLIC_SITE_URL;
   delete process.env.NEXT_PUBLIC_SITE_URL;
   assert.equal(getSiteUrl(), "https://ndambi.org");
-  assert.equal(absoluteUrl("/livestreams"), "https://ndambi.org/livestreams");
+  assert.equal(absoluteUrl("/programme"), "https://ndambi.org/programme");
   process.env.NEXT_PUBLIC_SITE_URL = previous;
 });
 
@@ -19,6 +19,7 @@ test("page metadata builds canonical URLs and noindex rules for private routes",
     noindex: true,
   });
 
+  assert.equal(metadata.title, "Manage Tribute");
   assert.equal(metadata.alternates?.canonical, "https://ndambi.org/tributes/manage");
   assert.deepEqual(metadata.robots, {
     index: false,
@@ -33,6 +34,23 @@ test("page metadata builds canonical URLs and noindex rules for private routes",
       "max-video-preview": -1,
     },
   });
+});
+
+test("page metadata supports exact homepage titles and internal title suffixes", () => {
+  const homeMetadata = buildPageMetadata({
+    absoluteTitle: "Ndambi - Family of Virtue",
+    path: "/",
+  });
+  const biographyMetadata = buildPageMetadata({
+    title: "Biography",
+    path: "/biography",
+  });
+
+  assert.equal(homeMetadata.title, "Ndambi - Family of Virtue");
+  assert.equal(homeMetadata.openGraph?.title, "Ndambi - Family of Virtue");
+  assert.equal(biographyMetadata.title, "Biography");
+  assert.equal(biographyMetadata.openGraph?.title, "Biography | Ndambi - Family of Virtue");
+  assert.equal(biographyMetadata.twitter?.title, "Biography | Ndambi - Family of Virtue");
 });
 
 test("descriptions are trimmed for search-friendly snippets", () => {
@@ -52,10 +70,11 @@ test("robots disallows private memorial routes and points at the production site
   assert.equal(config.sitemap, "https://ndambi.org/sitemap.xml");
 });
 
-test("sitemap only includes public routes, including livestreams instead of watch", async () => {
+test("sitemap only includes public routes and omits retired livestream paths", async () => {
   const entries = await sitemap();
   const urls = entries.map((entry) => entry.url);
-  assert.ok(urls.includes("https://ndambi.org/livestreams"));
+  assert.ok(urls.includes("https://ndambi.org/programme"));
+  assert.equal(urls.some((url) => url.includes("/livestreams")), false);
   assert.equal(urls.some((url) => url.includes("/watch")), false);
   assert.equal(urls.some((url) => url.includes("/admin")), false);
   assert.equal(urls.some((url) => url.includes("/tributes/manage")), false);

@@ -2,10 +2,8 @@ import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
 import DevImageProbe from "@/components/DevImageProbe";
 import Header from "@/components/Header";
-import LivestreamNotice from "@/components/LivestreamNotice";
-import { getBurialLivestreamConfig } from "@/lib/burial-livestream";
 import { getPublicSiteSettings } from "@/lib/content";
-import { assertEnvironmentReady } from "@/lib/env";
+import { getEnvironmentReport, logEnvironmentFailuresOnce } from "@/lib/env";
 import { criticalMemorialImages } from "@/lib/public-image-fallbacks";
 import { buildPersonJsonLd, buildWebsiteJsonLd } from "@/lib/structured-data";
 import { absoluteUrl, siteConfig } from "@/lib/seo";
@@ -19,11 +17,11 @@ const verification = {
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
   title: {
-    default: "Pa Ndambi Paul Angemba | Life and Legacy",
-    template: "%s | Pa Ndambi Paul Angemba",
+    default: siteConfig.siteTitle,
+    template: `%s | ${siteConfig.siteTitle}`,
   },
   description: siteConfig.defaultDescription,
-  applicationName: siteConfig.shortName,
+  applicationName: siteConfig.siteTitle,
   referrer: "origin-when-cross-origin",
   category: siteConfig.category,
   formatDetection: {
@@ -37,7 +35,6 @@ export const metadata: Metadata = {
     "memorial website",
     "tributes",
     "funeral programme",
-    "livestreams",
     "Cameroon memorial",
   ],
   alternates: {
@@ -58,10 +55,10 @@ export const metadata: Metadata = {
   publisher: "Pa Ndambi Memorial Family Committee",
   openGraph: {
     type: "website",
-    siteName: siteConfig.shortName,
+    siteName: siteConfig.siteTitle,
     locale: siteConfig.locale,
     url: siteConfig.url,
-    title: "Pa Ndambi Paul Angemba | Life and Legacy",
+    title: siteConfig.siteTitle,
     description: siteConfig.description,
     images: [
       {
@@ -74,22 +71,45 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Pa Ndambi Paul Angemba | Life and Legacy",
+    title: siteConfig.siteTitle,
     description: siteConfig.description,
     images: [siteConfig.defaultOgImage],
   },
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  assertEnvironmentReady();
-  const [site, burialLivestreamConfig] = await Promise.all([getPublicSiteSettings(), getBurialLivestreamConfig()]);
+  const environmentReport = getEnvironmentReport();
+  if (!environmentReport.isValid && process.env.NODE_ENV === "production") {
+    logEnvironmentFailuresOnce(environmentReport);
+    return (
+      <html lang="en">
+        <body>
+          <main className="pageMain">
+            <section className="pageHero narrowHero">
+              <p className="kicker">Configuration Required</p>
+              <h1>The memorial website is temporarily unavailable</h1>
+              <p>This deployment is missing required production configuration. Update the environment values and restart the application.</p>
+              <div className="proseBlock">
+                <p>Safe error summary:</p>
+                <ul>
+                  {environmentReport.fatalErrors.map((error) => (
+                    <li key={error}>{error}</li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          </main>
+        </body>
+      </html>
+    );
+  }
+  const site = await getPublicSiteSettings();
 
   return (
     <html lang="en">
       <body>
         {process.env.NODE_ENV === "development" ? <DevImageProbe paths={criticalMemorialImages} /> : null}
         <Header brandLabel={site.shortTitle} />
-        <LivestreamNotice config={burialLivestreamConfig} />
         {children}
         <JsonLd
           data={[

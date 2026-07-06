@@ -13,16 +13,34 @@ export const metadata = buildPageMetadata({
 export default async function GalleryPage() {
   const items = await getApprovedGalleryItems();
   const albumMap = new Map<string, { title: string; category: string; count: number }>();
+  const categoryMap = new Map<string, { title: string; count: number }>();
+  let unassignedCount = 0;
   items.forEach((item) => {
-    const galleryItem = item as { albumSlug?: string; albumTitle: string; category?: string };
-    const albumSlug = galleryItem.albumSlug || galleryItem.albumTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const category = galleryItem.category || galleryItem.albumTitle;
-    const existing = albumMap.get(albumSlug);
-    if (existing) {
-      existing.count += 1;
-      return;
+    const galleryItem = item as { albumSlug?: string | null; albumTitle?: string | null; category?: string | null; categorySlug?: string | null };
+    if (galleryItem.albumSlug && galleryItem.albumTitle) {
+      const existing = albumMap.get(galleryItem.albumSlug);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        albumMap.set(galleryItem.albumSlug, {
+          title: galleryItem.albumTitle,
+          category: galleryItem.category || "Unassigned category",
+          count: 1,
+        });
+      }
     }
-    albumMap.set(albumSlug, { title: galleryItem.albumTitle, category, count: 1 });
+    if (galleryItem.category) {
+      const key = galleryItem.categorySlug || galleryItem.category;
+      const existingCategory = categoryMap.get(key);
+      if (existingCategory) {
+        existingCategory.count += 1;
+      } else {
+        categoryMap.set(key, { title: galleryItem.category, count: 1 });
+      }
+    }
+    if (!galleryItem.albumSlug && !galleryItem.category) {
+      unassignedCount += 1;
+    }
   });
 
   return (
@@ -34,8 +52,18 @@ export default async function GalleryPage() {
       </section>
 
       <section className="section">
-        <SectionTitle eyebrow="Albums" title="Moderated photos and video memories" />
+        <SectionTitle eyebrow="Gallery" title="Moderated photos and video memories" />
         <div className="albumList">
+          <article className="albumCard">
+            <strong>All Media</strong>
+            <span>{items.length} approved items</span>
+          </article>
+          {[...categoryMap.entries()].map(([slug, category]) => (
+            <article key={slug} className="albumCard">
+              <strong>{category.title}</strong>
+              <span>Category · {category.count} items</span>
+            </article>
+          ))}
           {[...albumMap.entries()].map(([slug, album]) => (
             <article key={slug} className="albumCard">
               <strong>{album.title}</strong>
@@ -44,7 +72,14 @@ export default async function GalleryPage() {
               </span>
             </article>
           ))}
+          {unassignedCount ? (
+            <article className="albumCard">
+              <strong>Unassigned in All Media</strong>
+              <span>{unassignedCount} approved items awaiting classification</span>
+            </article>
+          ) : null}
         </div>
+        <p className="subtle">Approved but unassigned media appears in All Media and stays out of named album and category groupings until the family organises it.</p>
         <GalleryLightbox items={items} />
       </section>
 

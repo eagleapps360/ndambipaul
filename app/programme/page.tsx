@@ -2,7 +2,6 @@ import Image from "next/image";
 import Link from "next/link";
 import ProgrammePrintButton from "@/components/ProgrammePrintButton";
 import SectionTitle from "@/components/SectionTitle";
-import { getBurialLivestreamAction, getBurialLivestreamConfig } from "@/lib/burial-livestream";
 import { getMemorialObjectPosition } from "@/lib/memorial-images";
 import {
   burialSalutation,
@@ -34,8 +33,6 @@ export const metadata = buildPageMetadata({
 });
 
 export default async function ProgrammePage() {
-  const burialLivestreamConfig = await getBurialLivestreamConfig();
-  const burialAction = getBurialLivestreamAction(burialLivestreamConfig);
   const portraitSrc = "/images/pa-ndambi/pa-ndambi-traditional-blue.jpg";
 
   return (
@@ -50,9 +47,6 @@ export default async function ProgrammePage() {
             <span>Mbengwi, Cameroon</span>
           </div>
           <div className="cardActions programmeActionStack">
-            <Link className="button" href="/livestreams">
-              Open Livestreams
-            </Link>
             <Link className="button ghost darkButton" href="/gallery">
               Visit Memorial Gallery
             </Link>
@@ -266,29 +260,6 @@ export default async function ProgrammePage() {
             <p>Hymn placed before the sermon and ministry sequence.</p>
           </article>
         </div>
-
-        <article className="programmeFeatureCard">
-          <h3>Burial Service Livestream</h3>
-          <p>
-            {burialLivestreamConfig.environmentOverrideActive
-              ? "The public Burial livestream link is currently being overridden from the deployment environment and can be updated without editing memorial content."
-              : "The funeral and burial livestream remains available through the dedicated livestream page and will update as broadcast information changes."}
-          </p>
-          <div className="cardActions">
-            {burialAction ? (
-              <a className="button" href={burialAction.href} target="_blank" rel="noreferrer">
-                {burialAction.label}
-              </a>
-            ) : (
-              <span className="subtle">Livestream link will be available soon.</span>
-            )}
-            {burialLivestreamConfig.backupUrl && burialLivestreamConfig.backupUrl !== burialLivestreamConfig.watchUrl ? (
-              <a className="button ghost darkButton" href={burialLivestreamConfig.backupUrl} target="_blank" rel="noreferrer">
-                Open Backup Viewing Link
-              </a>
-            ) : null}
-          </div>
-        </article>
       </section>
 
       <section id="departure" className="section programmeSection">
@@ -302,7 +273,7 @@ export default async function ProgrammePage() {
         <SectionTitle
           eyebrow="Documents"
           title="Downloads and quick actions"
-          copy="You can download the original programme documents or use the links below for livestream and gallery access."
+          copy="You can download the original programme documents or use the links below to continue through the memorial site."
         />
         <div className="programmeContentGrid">
           <article className="programmeFeatureCard">
@@ -324,14 +295,14 @@ export default async function ProgrammePage() {
           <article className="programmeFeatureCard">
             <h3>Memorial Links</h3>
             <div className="programmeStack">
-              <Link className="button" href="/livestreams">
-                Open Livestreams
-              </Link>
-              <Link className="button ghost darkButton" href="/gallery">
+              <Link className="button" href="/gallery">
                 Browse Gallery
               </Link>
               <Link className="button ghost darkButton" href="/tributes">
                 Read Tributes
+              </Link>
+              <Link className="button ghost darkButton" href="/biography">
+                Read Biography
               </Link>
             </div>
           </article>

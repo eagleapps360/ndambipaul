@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toStripeAmount } from "../lib/payments/currency";
-import { sanitizeText, validateDonationPledge, validateStripeDonation, validateTeamForm } from "../lib/validation";
+import { uploadLimits } from "../lib/env";
+import { sanitizeText, validateDonationPledge, validateMediaForm, validateStripeDonation, validateTeamForm } from "../lib/validation";
 
 test("sanitizeText removes angle brackets and trims whitespace", () => {
   assert.equal(sanitizeText("  <Hello>   there "), "Hello there");
@@ -45,4 +46,37 @@ test("validateTeamForm rejects submissions without consent", () => {
   formData.set("preferredTeam", "ushers");
   const result = validateTeamForm(formData);
   assert.equal(result.ok, false);
+});
+
+test("validateMediaForm accepts gallery submissions without album or category", async () => {
+  const formData = new FormData();
+  formData.set("contributor", "Family archive");
+  formData.set("category", "");
+  formData.set("caption", "A joyful family memory");
+  formData.set("consent", "on");
+  formData.set("uploadedMedia", JSON.stringify(["media-1", "media-2"]));
+
+  const result = await validateMediaForm(formData);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.data.category, "");
+    assert.deepEqual(result.data.uploadedMediaIds, ["media-1", "media-2"]);
+  }
+});
+
+test("validateMediaForm enforces the configured max file count", async () => {
+  const formData = new FormData();
+  formData.set("contributor", "Family archive");
+  formData.set("caption", "A full batch");
+  formData.set("consent", "on");
+  formData.set(
+    "uploadedMedia",
+    JSON.stringify(Array.from({ length: uploadLimits.filesPerSubmission + 1 }, (_, index) => `media-${index + 1}`)),
+  );
+
+  const result = await validateMediaForm(formData);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.errors.some((message) => message.includes("You can upload up to")), true);
+  }
 });

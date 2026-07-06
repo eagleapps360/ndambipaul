@@ -48,4 +48,7 @@ export type GalleryItemPublic = {
   posterUrl: string;
   publicUrl: string;
   albumTitle: string;
+  albumSlug?: string | null;
+  category?: string | null;
+  categorySlug?: string | null;
 };

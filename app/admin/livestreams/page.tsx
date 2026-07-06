@@ -1,11 +1,12 @@
 import AdminNotice from "@/components/admin/AdminNotice";
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import { saveLivestreamAction } from "@/app/admin/actions";
 import { QueryNotice, formatDateTime, StatusBadge } from "@/app/admin/shared";
 import { getBurialLivestreamConfig } from "@/lib/burial-livestream";
-import { getLivestreamAdminData } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getLivestreamAdminData } from "@/lib/admin-data";
 import { requireAdminProfile } from "@/lib/auth";
 
 export default async function AdminLivestreamsPage({
@@ -14,7 +15,12 @@ export default async function AdminLivestreamsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [streams, query, burialLivestreamConfig] = await Promise.all([getLivestreamAdminData(), searchParams, getBurialLivestreamConfig()]);
+  const [streams, posterOptions, query, burialLivestreamConfig] = await Promise.all([
+    getLivestreamAdminData(),
+    getApprovedMediaOptions({ kind: "image" }),
+    searchParams,
+    getBurialLivestreamConfig(),
+  ]);
 
   return (
     <section className="adminPage">
@@ -89,6 +95,14 @@ export default async function AdminLivestreamsPage({
                 <option value="published">Published</option>
               </select>
             </label>
+            <AdminMediaUploadField
+              label="Livestream poster image"
+              inputName="poster_media_id"
+              sessionInputName="poster_media_id_session_token"
+              purpose="livestream-poster"
+              mode="poster-image"
+              options={posterOptions}
+            />
           </AdminFormSection>
           <AdminSaveBar label="Create livestream" />
         </form>
@@ -181,6 +195,15 @@ export default async function AdminLivestreamsPage({
                 Backup message
                 <textarea name="backup_message" rows={3} defaultValue={stream.backup_message || ""} />
               </label>
+              <AdminMediaUploadField
+                label="Livestream poster image"
+                inputName="poster_media_id"
+                sessionInputName="poster_media_id_session_token"
+                purpose="livestream-poster"
+                mode="poster-image"
+                options={posterOptions}
+                currentValue={stream.poster_media_id || ""}
+              />
             </AdminFormSection>
             <AdminSaveBar label="Save livestream" />
           </form>

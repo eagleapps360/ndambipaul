@@ -1,10 +1,11 @@
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import { saveTimelineEntryAction } from "@/app/admin/actions";
 import { QueryNotice } from "@/app/admin/shared";
 import { requireAdminProfile } from "@/lib/auth";
-import { getTimelineAdminData } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getTimelineAdminData } from "@/lib/admin-data";
 
 export default async function AdminTimelinePage({
   searchParams,
@@ -12,7 +13,7 @@ export default async function AdminTimelinePage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [entries, query] = await Promise.all([getTimelineAdminData(), searchParams]);
+  const [entries, mediaOptions, query] = await Promise.all([getTimelineAdminData(), getApprovedMediaOptions({ kind: "image" }), searchParams]);
 
   return (
     <section className="adminPage">
@@ -55,10 +56,15 @@ export default async function AdminTimelinePage({
               Description
               <textarea name="description" rows={4} required />
             </label>
-            <label>
-              Image reference
-              <input name="image_reference" />
-            </label>
+            <AdminMediaUploadField
+              label="Timeline image"
+              inputName="media_item_id"
+              sessionInputName="media_item_id_session_token"
+              purpose="timeline-image"
+              mode="image-only"
+              options={mediaOptions}
+              helpText="Upload a new image or select an approved one."
+            />
           </AdminFormSection>
           <AdminSaveBar label="Create timeline entry" />
         </form>
@@ -96,10 +102,15 @@ export default async function AdminTimelinePage({
                 Description
                 <textarea name="description" rows={4} defaultValue={entry.description} required />
               </label>
-              <label>
-                Image reference
-                <input name="image_reference" defaultValue={entry.image_reference || entry.imageUrl || ""} />
-              </label>
+              <AdminMediaUploadField
+                label="Timeline image"
+                inputName="media_item_id"
+                sessionInputName="media_item_id_session_token"
+                purpose="timeline-image"
+                mode="image-only"
+                options={mediaOptions}
+                currentValue={entry.media_item_id || ""}
+              />
             </AdminFormSection>
             <AdminSaveBar label="Save timeline entry" />
           </form>

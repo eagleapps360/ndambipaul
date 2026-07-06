@@ -9,7 +9,6 @@ import EventCountdown from "@/components/EventCountdown";
 import HomePhotoConstellation from "@/components/HomePhotoConstellation";
 import JsonLd from "@/components/JsonLd";
 import TributeCard from "@/components/TributeCard";
-import { getBurialLivestreamAction, getBurialLivestreamConfig, getBurialLivestreamPrimaryUrl } from "@/lib/burial-livestream";
 import {
   getApprovedGalleryItems,
   getFeaturedTributes,
@@ -23,33 +22,23 @@ import { absoluteUrl, buildPageMetadata } from "@/lib/seo";
 import { buildBreadcrumbJsonLd, buildPersonJsonLd, buildProgrammeEventJsonLd, buildWebsiteJsonLd } from "@/lib/structured-data";
 
 export const metadata = buildPageMetadata({
-  title: "Life and Legacy",
+  absoluteTitle: "Ndambi - Family of Virtue",
   description:
-    "Celebrate the life and enduring legacy of Pa Ndambi Paul Angemba through his biography, tributes, gallery, funeral programme, livestreams, coordinators, volunteering and support information.",
+    "Celebrate the life and enduring legacy of Pa Ndambi Paul Angemba through his biography, tributes, gallery, funeral programme, coordinators, volunteering and support information.",
   path: "/",
 });
 
 export default async function HomePage() {
-  const [site, featuredTributes, featuredGallery, coordinatorGroups, teams, burialLivestreamConfig] = await Promise.all([
+  const [site, featuredTributes, featuredGallery, coordinatorGroups, teams] = await Promise.all([
     getPublicSiteSettings(),
     getFeaturedTributes(),
     getApprovedGalleryItems(),
     getPublicCoordinators(),
     getActiveTeams(),
-    getBurialLivestreamConfig(),
   ]);
   const portraitSrc = "/images/pa-ndambi/pa-ndambi-blue-cutout.png";
   const heroParticles = Array.from({ length: 10 }, (_, index) => index);
   const whatsappShareUrl = `https://wa.me/237675079266?text=${encodeURIComponent(`${site.shareText}\n${absoluteUrl("/")}`)}`;
-  const burialEvent = funeralEvents.find((event) => event.slug === "burial-service");
-  const burialAction = getBurialLivestreamAction(burialLivestreamConfig);
-  const burialWatchUrl = getBurialLivestreamPrimaryUrl(burialLivestreamConfig);
-  const burialStatusLabel =
-    burialLivestreamConfig.status === "live"
-      ? "LIVE NOW"
-      : burialLivestreamConfig.status === "ended"
-        ? "REPLAY AVAILABLE"
-        : burialEvent?.streamStatusUpcoming || "UPCOMING";
 
   return (
     <main>
@@ -239,53 +228,6 @@ export default async function HomePage() {
                 </div>
               </article>
             ))}
-          </div>
-        </section>
-      </Reveal>
-
-      <Reveal>
-        <section className="section memorialStreamsSection">
-          <SectionTitle
-            eyebrow="Livestream"
-            title="Watch the Burial Service Live"
-            copy="The Burial Service livestream will appear here once the family publishes the broadcast details."
-          />
-          <div className="memorialStreamGrid">
-            {burialEvent ? (
-              <article className="memorialStreamCard">
-                <div className="memorialStreamHeader">
-                  <span className="memorialStreamStatus">{burialStatusLabel}</span>
-                  <h3>{burialEvent.title}</h3>
-                </div>
-                <time className="memorialStreamDateTime" dateTime={burialEvent.dateTime}>
-                  {burialEvent.displayDateTime}
-                </time>
-                <div className="memorialStreamPlaceholder" aria-hidden="true">
-                  <span />
-                </div>
-                <p className="memorialStreamCopy">
-                  {burialLivestreamConfig.status === "ended" && burialLivestreamConfig.recordingUrl
-                    ? "Replay is now available for the Burial Service."
-                    : burialLivestreamConfig.watchUrl || burialLivestreamConfig.embedUrl || burialLivestreamConfig.backupUrl
-                      ? "Open the active Burial livestream or use the backup link if the stream changes."
-                      : "Livestream link will be available soon."}
-                </p>
-                <div className="cardActions">
-                  {burialAction ? (
-                    <a className="textLink" href={burialAction.href} target="_blank" rel="noreferrer">
-                      {burialAction.label}
-                    </a>
-                  ) : (
-                    <span className="subtle">Livestream link will be available soon.</span>
-                  )}
-                  {burialLivestreamConfig.backupUrl && burialLivestreamConfig.backupUrl !== burialWatchUrl ? (
-                    <a className="textLink" href={burialLivestreamConfig.backupUrl} target="_blank" rel="noreferrer">
-                      Open backup viewing link
-                    </a>
-                  ) : null}
-                </div>
-              </article>
-            ) : null}
           </div>
         </section>
       </Reveal>

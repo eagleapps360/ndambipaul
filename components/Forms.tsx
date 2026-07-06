@@ -1,15 +1,27 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ImagePositionEditor from "@/components/media/ImagePositionEditor";
+import MediaUploadManager, { type UploadChangePayload, type UploadedMediaReference } from "@/components/uploads/MediaUploadManager";
 import SubmissionSuccess, { type SubmissionSuccessProps } from "@/components/SubmissionSuccess";
+import { parseApiJsonResponse } from "@/lib/http/response-json";
 import { DONATION_CURRENCY, SUGGESTED_DONATION_AMOUNTS } from "@/lib/payments/currency";
 import { DONATION_METHODS, type DonationMethod } from "@/lib/payments/donation-methods";
 import { buildObjectPosition } from "@/lib/tribute-helpers";
+import { createSingleFlightRequester, MEDIA_UPLOADS_UNAVAILABLE_MESSAGE, requestSubmissionUploadSession, type PublicSubmissionSessionPurpose } from "@/lib/upload-session-client";
 import { donationOptions, uploadRules } from "@/lib/ui-config";
 import type { TeamDefinition } from "@/lib/public-types";
 
 type SuccessState = SubmissionSuccessProps | null;
+type FormResponseData = Record<string, unknown> & { errors?: string[] };
+
+function sameUploadedMediaList(left: UploadedMediaReference[], right: UploadedMediaReference[]) {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => {
+    const candidate = right[index];
+    return Boolean(candidate) && item.clientId === candidate.clientId && item.mediaId === candidate.mediaId && item.uploadId === candidate.uploadId;
+  });
+}
 
 function HiddenProtectionFields() {
   return (
@@ -25,43 +37,150 @@ function ErrorNotice({ message }: { message: string | null }) {
   return <p className="errorBox">{message}</p>;
 }
 
+function getResponseErrors(data: FormResponseData) {
+  return Array.isArray(data.errors) ? data.errors.join(" ") : null;
+}
+
+function getResponseString(data: FormResponseData, key: string) {
+  const value = data[key];
+  return typeof value === "string" ? value : undefined;
+}
+
 async function submitForm(endpoint: string, formData: FormData) {
   const response = await fetch(endpoint, { method: "POST", body: formData });
-  const data = await response.json();
-  return { ok: response.ok, data };
+  try {
+    const data = await parseApiJsonResponse<Record<string, unknown>>(response, {
+      defaultErrorMessage: "We could not complete your request.",
+      invalidSuccessMessage: "The service returned an invalid response.",
+      invalidErrorMessage: "The service is temporarily unavailable.",
+      emptySuccessMessage: "The service returned an empty response.",
+    });
+    return { ok: response.ok, data: data as FormResponseData };
+  } catch (error) {
+    return {
+      ok: false,
+      data: {
+        errors: [error instanceof Error ? error.message : "We could not complete your request."],
+      } satisfies FormResponseData,
+    };
+  }
+}
+
+function useUploadSession(purpose: PublicSubmissionSessionPurpose, options: { auto?: boolean } = {}) {
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [isPreparingSession, setIsPreparingSession] = useState(false);
+  const requestSessionRef = useRef<(() => Promise<void>) | null>(null);
+
+  const prepareSession = useCallback(async () => {
+    if (!requestSessionRef.current) {
+      requestSessionRef.current = createSingleFlightRequester(async () => {
+        setIsPreparingSession(true);
+        try {
+          const data = await requestSubmissionUploadSession(fetch, purpose);
+          setSessionToken(data.token);
+          setSessionError(null);
+        } catch (error) {
+          setSessionToken(null);
+          setSessionError(error instanceof Error ? error.message : MEDIA_UPLOADS_UNAVAILABLE_MESSAGE);
+        } finally {
+          setIsPreparingSession(false);
+        }
+      });
+    }
+    return requestSessionRef.current();
+  }, [purpose]);
+
+  useEffect(() => {
+    if (options.auto) {
+      void prepareSession();
+    }
+  }, [options.auto, prepareSession]);
+
+  return { sessionToken, sessionError, isPreparingSession, prepareSession };
 }
 
 export function TributeForm() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<SuccessState>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [profileImage, setProfileImage] = useState<File | null>(null);
+  const [profileUpload, setProfileUpload] = useState<UploadedMediaReference | null>(null);
+  const [profileUploadBlocking, setProfileUploadBlocking] = useState(false);
+  const [tributeUploadBlocking, setTributeUploadBlocking] = useState(false);
   const [profilePosition, setProfilePosition] = useState({ x: 50, y: 50 });
-  const [additionalImages, setAdditionalImages] = useState<
-    Array<{ id: string; file: File; previewUrl: string; caption: string; altText: string; x: number; y: number }>
+  const [additionalMediaMeta, setAdditionalMediaMeta] = useState<
+    Array<{ mediaId: string; clientId: string; previewUrl: string | null; fileName: string; mediaType: string; caption: string; altText: string; x: number; y: number }>
   >([]);
+  const { sessionToken, sessionError, isPreparingSession } = useUploadSession("tribute", { auto: true });
 
-  const profilePreviewUrl = useMemo(() => (profileImage ? URL.createObjectURL(profileImage) : null), [profileImage]);
+  const profilePreviewUrl = useMemo(() => profileUpload?.previewUrl || null, [profileUpload]);
+  const handleProfileUploadChange = useCallback(({ uploaded, blocking }: UploadChangePayload) => {
+    const next = uploaded[0] ?? null;
+    setProfileUpload((current) => {
+      const currentId = current?.mediaId ?? current?.clientId ?? null;
+      const nextId = next?.mediaId ?? next?.clientId ?? null;
+      return currentId === nextId ? current : next;
+    });
+    setProfileUploadBlocking((current) => (current === blocking ? current : blocking));
+  }, []);
+  const handleAdditionalMediaChange = useCallback(({ uploaded, blocking }: UploadChangePayload) => {
+    setTributeUploadBlocking((current) => (current === blocking ? current : blocking));
+    setAdditionalMediaMeta((current) => {
+      const next = uploaded.map((item) => {
+        const existing = current.find((entry) => entry.mediaId === item.mediaId || entry.clientId === item.clientId);
+        return (
+          existing || {
+            mediaId: item.mediaId,
+            clientId: item.clientId,
+            previewUrl: item.previewUrl,
+            fileName: item.fileName,
+            mediaType: item.mediaType,
+            caption: "",
+            altText: "",
+            x: 50,
+            y: 50,
+          }
+        );
+      });
+      if (
+        current.length === next.length &&
+        current.every((entry, index) => {
+          const candidate = next[index];
+          return Boolean(candidate) && entry.clientId === candidate.clientId && entry.mediaId === candidate.mediaId;
+        })
+      ) {
+        return current;
+      }
+      return next;
+    });
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!sessionToken) {
+      setError(sessionError || "Your upload session is not ready yet.");
+      return;
+    }
+    if (profileUploadBlocking || tributeUploadBlocking) {
+      setError("Please wait for your uploads to finish before submitting the tribute.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     const form = event.currentTarget;
     const formData = new FormData(form);
     formData.set("type", "tribute");
-    if (profileImage) {
-      formData.set("profileImage", profileImage);
+    formData.set("uploadSessionToken", sessionToken);
+    if (profileUpload?.mediaId) {
+      formData.set("profileMediaId", profileUpload.mediaId);
     }
-    additionalImages.forEach((item) => {
-      formData.append("additionalImages", item.file);
-    });
     formData.set("profileImagePosition", buildObjectPosition(profilePosition.x, profilePosition.y));
+    formData.set("additionalImageMeta", JSON.stringify([]));
     formData.set(
-      "additionalImageMeta",
+      "uploadedTributeMedia",
       JSON.stringify(
-        additionalImages.map((item, index) => ({
-          clientId: item.id,
+        additionalMediaMeta.map((item, index) => ({
+          mediaId: item.mediaId,
           caption: item.caption,
           altText: item.altText,
           objectPosition: buildObjectPosition(item.x, item.y),
@@ -72,13 +191,13 @@ export function TributeForm() {
     const response = await submitForm("/api/submissions", formData);
     if (response.ok) {
       form.reset();
-      setProfileImage(null);
-      setAdditionalImages([]);
+      setProfileUpload(null);
+      setAdditionalMediaMeta([]);
       setProfilePosition({ x: 50, y: 50 });
       setSuccess({
         title: "Tribute received",
         message: "Thank you for sharing this memory. Your tribute and media have been received and will appear after family review.",
-        reference: response.data.reference,
+        reference: getResponseString(response.data, "reference"),
         nextActionLabel: "View tributes",
         nextActionHref: "/tributes",
         dismissLabel: "Submit another tribute",
@@ -87,7 +206,7 @@ export function TributeForm() {
       setSubmitting(false);
       return;
     }
-    setError(response.data.errors?.join(" ") || "We could not submit your tribute.");
+    setError(getResponseErrors(response.data) || "We could not submit your tribute.");
     setSubmitting(false);
   }
 
@@ -96,8 +215,8 @@ export function TributeForm() {
   }
 
   function moveAdditionalImage(id: string, direction: -1 | 1) {
-    setAdditionalImages((current) => {
-      const index = current.findIndex((item) => item.id === id);
+    setAdditionalMediaMeta((current) => {
+      const index = current.findIndex((item) => item.clientId === id);
       if (index < 0) return current;
       const nextIndex = index + direction;
       if (nextIndex < 0 || nextIndex >= current.length) return current;
@@ -111,6 +230,7 @@ export function TributeForm() {
   return (
     <form className="form" onSubmit={handleSubmit}>
       <HiddenProtectionFields />
+      <input type="hidden" name="uploadSessionToken" value={sessionToken || ""} />
       <div className="formGrid">
         <label>
           Full name
@@ -136,21 +256,24 @@ export function TributeForm() {
           Private phone
           <input name="phone" placeholder="Visible to administrators only" />
         </label>
-        <label>
-          Profile photograph
-          <input
-            type="file"
-            name="profileImage"
-            accept={uploadRules.acceptedImages.join(",")}
-            onChange={(event) => setProfileImage(event.target.files?.[0] || null)}
-          />
-        </label>
+        <MediaUploadManager
+          label="Profile photograph"
+          accept={uploadRules.acceptedImages.join(",")}
+          chunkSizeMb={uploadRules.chunkSizeMb}
+          multiple={false}
+          maxFiles={1}
+          uploadContext="tribute"
+          sessionToken={sessionToken}
+          disabled={Boolean(submitting)}
+          preparingSession={isPreparingSession}
+          onChange={handleProfileUploadChange}
+        />
       </div>
       <label>
         Your tribute
         <textarea required rows={6} name="message" />
       </label>
-      {profileImage ? (
+      {profileUpload ? (
         <ImagePositionEditor
           label="Profile image focus"
           imageUrl={profilePreviewUrl}
@@ -160,77 +283,61 @@ export function TributeForm() {
           onYChange={(value) => setProfilePosition((current) => ({ ...current, y: value }))}
         />
       ) : null}
-      <label>
-        Additional tribute photographs
-        <input
-          type="file"
-          name="additionalImages"
-          accept={uploadRules.acceptedImages.join(",")}
-          multiple
-          onChange={(event) => {
-            const files = Array.from(event.target.files || []).slice(0, 6);
-            setAdditionalImages((current) => [
-              ...current,
-              ...files.map((file, index) => ({
-                id: `${file.name}-${file.size}-${Date.now()}-${index}`,
-                file,
-                previewUrl: URL.createObjectURL(file),
-                caption: "",
-                altText: "",
-                x: 50,
-                y: 50,
-              })),
-            ].slice(0, 6));
-            event.currentTarget.value = "";
-          }}
-        />
-      </label>
-      {additionalImages.length ? (
+      <MediaUploadManager
+        label="Additional tribute photographs or video clips"
+        accept={`${uploadRules.acceptedImages.join(",")},${uploadRules.acceptedVideos.join(",")}`}
+        chunkSizeMb={uploadRules.chunkSizeMb}
+        multiple
+        maxFiles={6}
+        uploadContext="tribute"
+        sessionToken={sessionToken}
+        disabled={Boolean(submitting)}
+        preparingSession={isPreparingSession}
+        onChange={handleAdditionalMediaChange}
+      />
+      {additionalMediaMeta.length ? (
         <div className="tributeComposerList">
-          {additionalImages.map((item, index) => (
-            <article key={item.id} className="tributeComposerCard">
+          {additionalMediaMeta.map((item, index) => (
+            <article key={item.clientId} className="tributeComposerCard">
               <div className="tributeComposerCardHeader">
-                <strong>Photo {index + 1}</strong>
+                <strong>{item.mediaType === "video" ? `Video ${index + 1}` : `Media ${index + 1}`}</strong>
                 <div className="tributeComposerActions">
-                  <button type="button" className="button ghost" onClick={() => moveAdditionalImage(item.id, -1)}>
+                  <button type="button" className="button ghost" onClick={() => moveAdditionalImage(item.clientId, -1)}>
                     Up
                   </button>
-                  <button type="button" className="button ghost" onClick={() => moveAdditionalImage(item.id, 1)}>
+                  <button type="button" className="button ghost" onClick={() => moveAdditionalImage(item.clientId, 1)}>
                     Down
-                  </button>
-                  <button
-                    type="button"
-                    className="button ghost"
-                    onClick={() => setAdditionalImages((current) => current.filter((entry) => entry.id !== item.id))}
-                  >
-                    Remove
                   </button>
                 </div>
               </div>
-              <ImagePositionEditor
-                label={`Photo ${index + 1} focus`}
-                imageUrl={item.previewUrl}
-                x={item.x}
-                y={item.y}
-                onXChange={(value) =>
-                  setAdditionalImages((current) =>
-                    current.map((entry) => (entry.id === item.id ? { ...entry, x: value } : entry)),
-                  )
-                }
-                onYChange={(value) =>
-                  setAdditionalImages((current) =>
-                    current.map((entry) => (entry.id === item.id ? { ...entry, y: value } : entry)),
-                  )
-                }
-              />
+              {item.mediaType === "image" && item.previewUrl ? (
+                <ImagePositionEditor
+                  label={`Media ${index + 1} focus`}
+                  imageUrl={item.previewUrl}
+                  x={item.x}
+                  y={item.y}
+                  onXChange={(value) =>
+                    setAdditionalMediaMeta((current) =>
+                      current.map((entry) => (entry.clientId === item.clientId ? { ...entry, x: value } : entry)),
+                    )
+                  }
+                  onYChange={(value) =>
+                    setAdditionalMediaMeta((current) =>
+                      current.map((entry) => (entry.clientId === item.clientId ? { ...entry, y: value } : entry)),
+                    )
+                  }
+                />
+              ) : (
+                <p className="subtle">{item.fileName}</p>
+              )}
               <div className="formGrid">
                 <label>
                   Caption
                   <input
                     value={item.caption}
                     onChange={(event) =>
-                      setAdditionalImages((current) =>
-                        current.map((entry) => (entry.id === item.id ? { ...entry, caption: event.target.value } : entry)),
+                      setAdditionalMediaMeta((current) =>
+                        current.map((entry) => (entry.clientId === item.clientId ? { ...entry, caption: event.target.value } : entry)),
                       )
                     }
                   />
@@ -239,10 +346,10 @@ export function TributeForm() {
                   Alt text
                   <input
                     value={item.altText}
-                    placeholder="Tribute photograph"
+                    placeholder={item.mediaType === "video" ? "Tribute video clip" : "Tribute photograph"}
                     onChange={(event) =>
-                      setAdditionalImages((current) =>
-                        current.map((entry) => (entry.id === item.id ? { ...entry, altText: event.target.value } : entry)),
+                      setAdditionalMediaMeta((current) =>
+                        current.map((entry) => (entry.clientId === item.clientId ? { ...entry, altText: event.target.value } : entry)),
                       )
                     }
                   />
@@ -256,7 +363,8 @@ export function TributeForm() {
         <input type="checkbox" name="consent" required /> I have permission to share this content and understand it will be reviewed before publication.
       </label>
       <p className="subtle">Private email and phone stay visible only to approved memorial administrators.</p>
-      <button className="button" type="submit" disabled={submitting}>
+      {sessionError ? <p className="errorBox">{sessionError}</p> : null}
+      <button className="button" type="submit" disabled={submitting || !sessionToken || profileUploadBlocking || tributeUploadBlocking}>
         {submitting ? "Submitting..." : "Submit tribute for approval"}
       </button>
       <ErrorNotice message={error} />
@@ -282,7 +390,7 @@ export function TeamForm({ teams }: { teams: TeamDefinition[] }) {
       setSuccess({
         title: "Registration received",
         message: "Thank you for volunteering. A team coordinator will contact you after reviewing your registration.",
-        reference: response.data.reference,
+        reference: getResponseString(response.data, "reference"),
         nextActionLabel: "View coordinators",
         nextActionHref: "/coordinators",
         dismissLabel: "Register another volunteer",
@@ -291,7 +399,7 @@ export function TeamForm({ teams }: { teams: TeamDefinition[] }) {
       setSubmitting(false);
       return;
     }
-    setError(response.data.errors?.join(" ") || "We could not save your team registration.");
+    setError(getResponseErrors(response.data) || "We could not save your team registration.");
     setSubmitting(false);
   }
 
@@ -375,30 +483,49 @@ export function MediaUploadForm() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<SuccessState>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadedMedia, setUploadedMedia] = useState<UploadedMediaReference[]>([]);
+  const [hasBlockingUploads, setHasBlockingUploads] = useState(false);
+  const { sessionToken, sessionError, isPreparingSession, prepareSession } = useUploadSession("gallery");
+  const handleGalleryUploadChange = useCallback(({ uploaded, blocking }: UploadChangePayload) => {
+    setUploadedMedia((current) => (sameUploadedMediaList(current, uploaded) ? current : uploaded));
+    setHasBlockingUploads((current) => (current === blocking ? current : blocking));
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!sessionToken) {
+      setError(sessionError || "Your upload session is not ready yet.");
+      return;
+    }
+    if (!uploadedMedia.length || hasBlockingUploads) {
+      setError("Please finish uploading your media before submitting the form.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     const form = event.currentTarget;
     const formData = new FormData(form);
     formData.set("type", "media");
+    formData.set("uploadSessionToken", sessionToken);
+    formData.set("uploadedMedia", JSON.stringify(uploadedMedia.map((item) => item.mediaId)));
     const response = await submitForm("/api/submissions", formData);
     if (response.ok) {
       form.reset();
       setSuccess({
         title: "Media received",
         message: "Your photos or video clips have been received and will appear after family review.",
-        reference: response.data.reference,
+        reference: getResponseString(response.data, "reference"),
         nextActionLabel: "View gallery",
         nextActionHref: "/gallery",
         dismissLabel: "Submit more media",
         onDismiss: () => setSuccess(null),
       });
       setSubmitting(false);
+      setUploadedMedia([]);
+      setHasBlockingUploads(false);
       return;
     }
-    setError(response.data.errors?.join(" ") || "We could not submit your gallery files.");
+    setError(getResponseErrors(response.data) || "We could not submit your gallery files.");
     setSubmitting(false);
   }
 
@@ -415,25 +542,46 @@ export function MediaUploadForm() {
           <input required name="contributor" />
         </label>
         <label>
-          Album or category
-          <input required name="category" placeholder="Family, Faith, Community..." />
+          Album or category - optional
+          <input name="category" placeholder="Family, Faith, Community..." />
         </label>
       </div>
+      <p className="subtle">You may leave this blank. The family can organise the media later.</p>
       <label>
         Caption
         <textarea required rows={4} name="caption" />
       </label>
-      <label>
-        Photos or videos
-        <input type="file" required name="uploads" multiple accept={`${uploadRules.acceptedImages.join(",")},${uploadRules.acceptedVideos.join(",")}`} />
-      </label>
+      <div className="tributeComposerCard">
+        <strong>Gallery uploads</strong>
+        <p className="subtle">
+          {sessionToken
+            ? "Upload session ready. You can now select photos, videos, or PDF files."
+            : "Prepare the upload area before selecting gallery files."}
+        </p>
+        <p className="subtle">Choose photos or videos. You can select multiple files.</p>
+        {sessionError ? <p className="errorBox">{sessionError}</p> : null}
+        {!sessionToken ? (
+          <button type="button" className="button ghost" onClick={() => void prepareSession()} disabled={isPreparingSession}>
+            {isPreparingSession ? "Preparing uploads..." : sessionError ? "Retry upload setup" : "Prepare uploads"}
+          </button>
+        ) : null}
+      </div>
+      <MediaUploadManager
+        accept={`${uploadRules.acceptedImages.join(",")},${uploadRules.acceptedVideos.join(",")},${uploadRules.acceptedDocuments.join(",")}`}
+        chunkSizeMb={uploadRules.chunkSizeMb}
+        disabled={Boolean(submitting)}
+        preparingSession={isPreparingSession}
+        maxFiles={uploadRules.maxFilesPerSubmission}
+        sessionToken={sessionToken}
+        onChange={handleGalleryUploadChange}
+      />
       <label className="check">
         <input type="checkbox" name="consent" required /> I confirm that I have rights to share these files with the memorial team.
       </label>
       <p className="subtle">
-        Uploads remain private until approved. Images up to {uploadRules.imageMaxMb}MB, videos up to {uploadRules.videoMaxMb}MB.
+        Uploads remain private until approved. Images up to {uploadRules.imageMaxMb}MB, videos up to {uploadRules.videoMaxMb}MB, PDFs up to {uploadRules.documentMaxMb}MB.
       </p>
-      <button className="button" type="submit" disabled={submitting}>
+      <button className="button" type="submit" disabled={submitting || !sessionToken || hasBlockingUploads || uploadedMedia.length === 0}>
         {submitting ? "Submitting..." : "Submit gallery contribution"}
       </button>
       <ErrorNotice message={error} />
@@ -489,12 +637,20 @@ export function DonationForm() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await response.json();
-      if (response.ok && data.url) {
-        window.location.href = data.url;
+      const data = await parseApiJsonResponse<Record<string, unknown>>(response, {
+        defaultErrorMessage: "Checkout could not be created.",
+        invalidSuccessMessage: "The payment service returned an invalid response.",
+        invalidErrorMessage: "The payment service is temporarily unavailable.",
+        emptySuccessMessage: "The payment service returned an empty response.",
+      }).catch((error) => ({
+        errors: [error instanceof Error ? error.message : "Checkout could not be created."],
+      })) as FormResponseData;
+      const checkoutUrl = getResponseString(data, "url");
+      if (response.ok && checkoutUrl) {
+        window.location.href = checkoutUrl;
         return;
       }
-      setError(data.errors?.join(" ") || data.error || "Checkout could not be created.");
+      setError(getResponseErrors(data) || getResponseString(data, "error") || "Checkout could not be created.");
       setSubmitting(false);
       return;
     }
@@ -519,7 +675,14 @@ export function DonationForm() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await response.json();
+    const data = await parseApiJsonResponse<Record<string, unknown>>(response, {
+      defaultErrorMessage: "We could not record your donation.",
+      invalidSuccessMessage: "The donation service returned an invalid response.",
+      invalidErrorMessage: "The donation service is temporarily unavailable.",
+      emptySuccessMessage: "The donation service returned an empty response.",
+    }).catch((error) => ({
+      errors: [error instanceof Error ? error.message : "We could not record your donation."],
+    })) as FormResponseData;
     if (response.ok) {
       form.reset();
       setSuccess({
@@ -535,7 +698,7 @@ export function DonationForm() {
             : method === DONATION_METHODS.CASH
               ? "Thank you. Your cash donation declaration has been recorded for family verification."
               : "Thank you for your support. The family coordination team will review the items or services you offered.",
-        reference: data.reference,
+        reference: getResponseString(data, "reference"),
         nextActionLabel: "Return to memorial home",
         nextActionHref: "/",
         dismissLabel: "Record another donation",
@@ -544,7 +707,7 @@ export function DonationForm() {
       setSubmitting(false);
       return;
     }
-    setError(data.errors?.join(" ") || "We could not record this donation.");
+    setError((Array.isArray(data.errors) ? data.errors.join(" ") : null) || "We could not record this donation.");
     setSubmitting(false);
   }
 

@@ -3,8 +3,9 @@ import type { Metadata } from "next";
 const productionUrl = "https://ndambi.org";
 
 export const siteConfig = {
+  siteTitle: "Ndambi - Family of Virtue",
   name: "Celebrating the Life and Legacy of Pa Ndambi Paul Angemba",
-  shortName: "Pa Ndambi Memorial",
+  shortName: "Ndambi - Family of Virtue",
   personName: "Pa Ndambi Paul Angemba",
   url: productionUrl,
   locale: "en_CM",
@@ -59,6 +60,7 @@ export function truncateDescription(description: string, maxLength = 160) {
 
 type PageMetadataOptions = {
   title?: string;
+  absoluteTitle?: string;
   description?: string;
   path?: string;
   image?: string;
@@ -70,6 +72,7 @@ type PageMetadataOptions = {
 
 export function buildPageMetadata({
   title,
+  absoluteTitle,
   description = siteConfig.defaultDescription,
   path = "/",
   image = siteConfig.defaultOgImage,
@@ -78,9 +81,10 @@ export function buildPageMetadata({
   keywords,
   noindex = false,
 }: PageMetadataOptions = {}): Metadata {
-  const pageTitle = title || "Life and Legacy";
+  const pageTitle = absoluteTitle || title;
   const pageDescription = truncateDescription(description);
   const canonical = absoluteUrl(path);
+  const socialTitle = absoluteTitle || (title ? `${title} | ${siteConfig.siteTitle}` : siteConfig.siteTitle);
 
   return {
     title: pageTitle,
@@ -108,9 +112,9 @@ export function buildPageMetadata({
     openGraph: {
       type,
       url: canonical,
-      title: title ? `${title} | ${siteConfig.personName}` : `${siteConfig.personName} | Life and Legacy`,
+      title: socialTitle,
       description: pageDescription,
-      siteName: siteConfig.shortName,
+      siteName: siteConfig.siteTitle,
       locale: siteConfig.locale,
       images: [
         {
@@ -123,7 +127,7 @@ export function buildPageMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title: title ? `${title} | ${siteConfig.personName}` : `${siteConfig.personName} | Life and Legacy`,
+      title: socialTitle,
       description: pageDescription,
       images: [image],
     },

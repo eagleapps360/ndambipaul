@@ -1,9 +1,10 @@
 import AdminFormSection from "@/components/admin/AdminFormSection";
+import AdminMediaUploadField from "@/components/admin/AdminMediaUploadField";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import { saveCoordinatorAction } from "@/app/admin/actions";
 import { QueryNotice } from "@/app/admin/shared";
-import { getCoordinatorsAdminData } from "@/lib/admin-data";
+import { getApprovedMediaOptions, getCoordinatorsAdminData } from "@/lib/admin-data";
 import { requireAdminProfile } from "@/lib/auth";
 
 export default async function AdminCoordinatorsPage({
@@ -12,7 +13,7 @@ export default async function AdminCoordinatorsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [coordinators, query] = await Promise.all([getCoordinatorsAdminData(), searchParams]);
+  const [coordinators, mediaOptions, query] = await Promise.all([getCoordinatorsAdminData(), getApprovedMediaOptions({ kind: "image" }), searchParams]);
 
   return (
     <section className="adminPage">
@@ -88,6 +89,14 @@ export default async function AdminCoordinatorsPage({
                 Active
               </label>
             </div>
+            <AdminMediaUploadField
+              label="Coordinator profile image"
+              inputName="photo_media_id"
+              sessionInputName="photo_media_id_session_token"
+              purpose="coordinator-image"
+              mode="image-only"
+              options={mediaOptions}
+            />
           </AdminFormSection>
           <AdminSaveBar label="Create coordinator" />
         </form>
@@ -158,6 +167,15 @@ export default async function AdminCoordinatorsPage({
                   Active
                 </label>
               </div>
+              <AdminMediaUploadField
+                label="Coordinator profile image"
+                inputName="photo_media_id"
+                sessionInputName="photo_media_id_session_token"
+                purpose="coordinator-image"
+                mode="image-only"
+                options={mediaOptions}
+                currentValue={item.photo_media_id || ""}
+              />
             </AdminFormSection>
             <AdminSaveBar label="Save coordinator" />
           </form>

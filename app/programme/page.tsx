@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import ProgrammePrintButton from "@/components/ProgrammePrintButton";
 import SectionTitle from "@/components/SectionTitle";
-import { getPublishedLivestreams } from "@/lib/content";
+import { getBurialLivestreamAction, getBurialLivestreamConfig } from "@/lib/burial-livestream";
 import { getMemorialObjectPosition } from "@/lib/memorial-images";
 import {
   burialSalutation,
@@ -33,33 +33,9 @@ export const metadata = buildPageMetadata({
   path: "/programme",
 });
 
-function getLivestreamAction(stream: Awaited<ReturnType<typeof getPublishedLivestreams>>[number] | undefined) {
-  if (!stream) {
-    return null;
-  }
-
-  const watchUrl = stream.externalUrl || stream.embedUrl || null;
-  if (stream.status === "live" && watchUrl) {
-    return { href: watchUrl, label: "Watch Live Now" };
-  }
-
-  if (stream.status === "ended" && stream.recordingUrl) {
-    return { href: stream.recordingUrl, label: "Watch Replay" };
-  }
-
-  if (watchUrl) {
-    return { href: watchUrl, label: "View Livestream Details" };
-  }
-
-  return null;
-}
-
 export default async function ProgrammePage() {
-  const livestreams = await getPublishedLivestreams();
-  const wakeStream = livestreams.find((item) => item.eventSlug === "wake-service-camp-fire" || item.slug.includes("wake"));
-  const burialStream = livestreams.find((item) => item.eventSlug === "burial-service" || item.slug.includes("burial"));
-  const wakeAction = getLivestreamAction(wakeStream);
-  const burialAction = getLivestreamAction(burialStream);
+  const burialLivestreamConfig = await getBurialLivestreamConfig();
+  const burialAction = getBurialLivestreamAction(burialLivestreamConfig);
   const portraitSrc = "/images/pa-ndambi/pa-ndambi-traditional-blue.jpg";
 
   return (
@@ -162,21 +138,6 @@ export default async function ProgrammePage() {
                   <li key={group}>{group}</li>
                 ))}
               </ul>
-            </article>
-            <article className="programmeFeatureCard">
-              <h3>Livestream</h3>
-              <p>Wake service stream updates will continue to appear on the dedicated livestream page.</p>
-              <div className="cardActions">
-                {wakeAction ? (
-                  <a className="button" href={wakeAction.href} target="_blank" rel="noreferrer">
-                    {wakeAction.label}
-                  </a>
-                ) : (
-                  <Link className="button ghost darkButton" href="/livestreams#wake-service-camp-fire">
-                    View Livestream Details
-                  </Link>
-                )}
-              </div>
             </article>
           </div>
         </div>
@@ -308,17 +269,24 @@ export default async function ProgrammePage() {
 
         <article className="programmeFeatureCard">
           <h3>Burial Service Livestream</h3>
-          <p>The funeral and burial livestream remains available through the dedicated livestream page and will update as broadcast information changes.</p>
+          <p>
+            {burialLivestreamConfig.environmentOverrideActive
+              ? "The public Burial livestream link is currently being overridden from the deployment environment and can be updated without editing memorial content."
+              : "The funeral and burial livestream remains available through the dedicated livestream page and will update as broadcast information changes."}
+          </p>
           <div className="cardActions">
             {burialAction ? (
               <a className="button" href={burialAction.href} target="_blank" rel="noreferrer">
                 {burialAction.label}
               </a>
             ) : (
-              <Link className="button ghost darkButton" href="/livestreams#burial-service">
-                View Livestream Details
-              </Link>
+              <span className="subtle">Livestream link will be available soon.</span>
             )}
+            {burialLivestreamConfig.backupUrl && burialLivestreamConfig.backupUrl !== burialLivestreamConfig.watchUrl ? (
+              <a className="button ghost darkButton" href={burialLivestreamConfig.backupUrl} target="_blank" rel="noreferrer">
+                Open Backup Viewing Link
+              </a>
+            ) : null}
           </div>
         </article>
       </section>

@@ -52,9 +52,42 @@ export type Tribute = {
 };
 export type MediaItem = (typeof demoMediaItems)[number];
 export type ProgrammeEvent = (typeof demoProgrammeEvents)[number];
-export type Livestream = (typeof demoLivestreams)[number];
+export type Livestream = {
+  id: string;
+  slug: string;
+  title: string;
+  eventSlug: string | null;
+  status: LivestreamState;
+  startsAt: string;
+  actualStartAt: string | null;
+  endsAt: string | null;
+  platform: string;
+  embedUrl: string | null;
+  externalUrl: string | null;
+  recordingUrl: string | null;
+  backupMessage: string;
+  posterUrl: string;
+};
 export type CoordinatorGroup = (typeof demoCoordinatorGroups)[number];
 export type TeamDefinition = (typeof demoTeams)[number];
+
+type PublicLivestreamRow = {
+  id: string;
+  slug: string;
+  title: string;
+  event_slug?: string | null;
+  status: string;
+  platform?: string | null;
+  embed_url?: string | null;
+  external_url?: string | null;
+  scheduled_start?: string | null;
+  actual_start?: string | null;
+  end_time?: string | null;
+  recording_url?: string | null;
+  backup_message?: string | null;
+  poster_url?: string | null;
+  publication_state?: string | null;
+};
 
 export const auditLog = demoAuditLog;
 
@@ -559,57 +592,83 @@ export function deriveLivestreamState(stream: Livestream, now = Date.now()) {
   return "scheduled";
 }
 
-export const getPublishedLivestreams = cachedQuery(
-  ["public-livestreams"],
-  async (): Promise<Livestream[]> => {
-    if (!isSupabaseConfigured()) {
-      return demoLivestreams;
-    }
-    try {
-      const supabase = createPublicSupabaseClient();
-      const { data, error } = await supabase
-        .from("public_livestreams")
-        .select("*")
-        .order("scheduled_start", { ascending: true });
-      if (error) throw error;
-      return (data || []).map((row) => ({
+export function mapPublishedLivestreamRows(rows: PublicLivestreamRow[]): Livestream[] {
+  return rows
+    .filter((row) => !row.publication_state || row.publication_state === "published")
+    .map((row) => ({
+      id: row.id,
+      slug: row.slug,
+      title: row.title,
+      eventSlug: row.event_slug || null,
+      status: deriveLivestreamState({
         id: row.id,
         slug: row.slug,
         title: row.title,
-        eventSlug: row.event_slug,
-        status: deriveLivestreamState({
-          id: row.id,
-          slug: row.slug,
-          title: row.title,
-          eventSlug: row.event_slug,
-          status: row.status,
-          startsAt: row.scheduled_start,
-          actualStartAt: row.actual_start,
-          endsAt: row.end_time,
-          platform: row.platform,
-          embedUrl: row.embed_url,
-          externalUrl: row.external_url,
-          recordingUrl: row.recording_url,
-          backupMessage: row.backup_message,
-          posterUrl: normalizeImageUrl(row.poster_url, defaultLivestreamPoster),
-        }),
-        startsAt: row.scheduled_start,
-        actualStartAt: row.actual_start,
-        endsAt: row.end_time,
-        platform: row.platform,
-        embedUrl: row.embed_url,
-        externalUrl: row.external_url,
-        recordingUrl: row.recording_url,
-        backupMessage: row.backup_message,
+        eventSlug: row.event_slug || null,
+        status: row.status as Livestream["status"],
+        startsAt: row.scheduled_start || "",
+        actualStartAt: row.actual_start || null,
+        endsAt: row.end_time || null,
+        platform: row.platform || "",
+        embedUrl: row.embed_url || null,
+        externalUrl: row.external_url || null,
+        recordingUrl: row.recording_url || null,
+        backupMessage: row.backup_message || "",
         posterUrl: normalizeImageUrl(row.poster_url, defaultLivestreamPoster),
-      }));
-    } catch (error) {
-      logPublicLoaderError("Failed to load published livestreams", error);
-      return demoLivestreams;
-    }
-  },
-  { revalidate: 120, tags: ["public-content", "livestreams"] },
-);
+      }),
+      startsAt: row.scheduled_start || "",
+      actualStartAt: row.actual_start || null,
+      endsAt: row.end_time || null,
+      platform: row.platform || "",
+      embedUrl: row.embed_url || null,
+      externalUrl: row.external_url || null,
+      recordingUrl: row.recording_url || null,
+      backupMessage: row.backup_message || "",
+      posterUrl: normalizeImageUrl(row.poster_url, defaultLivestreamPoster),
+    }));
+}
+
+function mapDemoLivestream(stream: (typeof demoLivestreams)[number]): Livestream {
+  return {
+    id: stream.id,
+    slug: stream.slug,
+    title: stream.title,
+    eventSlug: stream.eventSlug,
+    status: stream.status as LivestreamState,
+    startsAt: stream.startsAt,
+    actualStartAt: stream.actualStartAt,
+    endsAt: stream.endsAt,
+    platform: stream.platform,
+    embedUrl: stream.embedUrl,
+    externalUrl: stream.externalUrl,
+    recordingUrl: stream.recordingUrl,
+    backupMessage: stream.backupMessage,
+    posterUrl: stream.posterUrl,
+  };
+}
+
+export async function getPublishedLivestreamsUncached(): Promise<Livestream[]> {
+  if (!isSupabaseConfigured()) {
+    return demoLivestreams.map(mapDemoLivestream);
+  }
+  try {
+    const supabase = createPublicSupabaseClient();
+    const { data, error } = await supabase
+      .from("public_livestreams")
+      .select("*")
+      .order("scheduled_start", { ascending: true });
+    if (error) throw error;
+    return mapPublishedLivestreamRows((data || []) as PublicLivestreamRow[]);
+  } catch (error) {
+    logPublicLoaderError("Failed to load published livestreams", error);
+    return demoLivestreams.map(mapDemoLivestream);
+  }
+}
+
+export const getPublishedLivestreams = cachedQuery(["public-livestreams"], getPublishedLivestreamsUncached, {
+  revalidate: 120,
+  tags: ["public-content", "livestreams"],
+});
 
 export const getPublicCoordinators = cachedQuery(
   ["public-coordinators"],

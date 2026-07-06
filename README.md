@@ -63,7 +63,26 @@ Copy `.env.example` to `.env.local` and fill in the values that apply to your en
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 NODE_ENV=development
 ALLOW_DEMO_MODE=true
+NEXT_PUBLIC_BURIAL_LIVESTREAM_URL=
+NEXT_PUBLIC_BURIAL_LIVESTREAM_EMBED_URL=
+NEXT_PUBLIC_BURIAL_LIVESTREAM_BACKUP_URL=
 ```
+
+Burial livestream URL override:
+
+```env
+NEXT_PUBLIC_BURIAL_LIVESTREAM_URL=https://www.youtube.com/watch?v=YOUR_VIDEO_ID
+NEXT_PUBLIC_BURIAL_LIVESTREAM_EMBED_URL=https://www.youtube.com/embed/YOUR_VIDEO_ID
+NEXT_PUBLIC_BURIAL_LIVESTREAM_BACKUP_URL=
+```
+
+Notes:
+
+- These are public viewing links, so `NEXT_PUBLIC_` is intentional.
+- Empty values are ignored.
+- In production, only `https://` livestream URLs are accepted.
+- Standard YouTube watch URLs such as `https://www.youtube.com/watch?v=...`, `https://youtu.be/...`, and `https://www.youtube.com/live/...` are converted into a safe embed URL automatically when possible.
+- Changing a `NEXT_PUBLIC_` livestream variable usually requires an application restart or redeploy, depending on the hosting platform.
 
 Production requirements:
 
@@ -120,6 +139,27 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+To update the Burial livestream locally:
+
+```bash
+cd ~/Desktop/ndambi.org
+nano .env.local
+```
+
+Set:
+
+```env
+NEXT_PUBLIC_BURIAL_LIVESTREAM_URL=https://www.youtube.com/watch?v=YOUR_VIDEO_ID
+NEXT_PUBLIC_BURIAL_LIVESTREAM_EMBED_URL=https://www.youtube.com/embed/YOUR_VIDEO_ID
+NEXT_PUBLIC_BURIAL_LIVESTREAM_BACKUP_URL=
+```
+
+Then restart:
+
+```bash
+npm run dev
+```
 
 ## Verification
 
@@ -221,6 +261,11 @@ No platform-specific deployment manifest is committed yet. The application can b
 - `npm run verify:storage` passes
 - `ALLOW_DEMO_MODE=false`
 - real content or intentional empty states have replaced demo-only assumptions
+
+For production Burial livestream updates:
+
+- change `NEXT_PUBLIC_BURIAL_LIVESTREAM_URL`, `NEXT_PUBLIC_BURIAL_LIVESTREAM_EMBED_URL`, and `NEXT_PUBLIC_BURIAL_LIVESTREAM_BACKUP_URL` in the hosting platform environment settings
+- restart or redeploy the application as required by the platform so the updated public variables take effect
 
 ## Honest gaps
 

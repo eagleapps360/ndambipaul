@@ -1,8 +1,10 @@
+import AdminNotice from "@/components/admin/AdminNotice";
 import AdminFormSection from "@/components/admin/AdminFormSection";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import AdminSaveBar from "@/components/admin/AdminSaveBar";
 import { saveLivestreamAction } from "@/app/admin/actions";
 import { QueryNotice, formatDateTime, StatusBadge } from "@/app/admin/shared";
+import { getBurialLivestreamConfig } from "@/lib/burial-livestream";
 import { getLivestreamAdminData } from "@/lib/admin-data";
 import { requireAdminProfile } from "@/lib/auth";
 
@@ -12,7 +14,7 @@ export default async function AdminLivestreamsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdminProfile(["owner", "administrator", "content_editor"]);
-  const [streams, query] = await Promise.all([getLivestreamAdminData(), searchParams]);
+  const [streams, query, burialLivestreamConfig] = await Promise.all([getLivestreamAdminData(), searchParams, getBurialLivestreamConfig()]);
 
   return (
     <section className="adminPage">
@@ -22,6 +24,13 @@ export default async function AdminLivestreamsPage({
         description="Prepare broadcast links, backup destinations and status overrides for live memorial coverage."
       />
       <QueryNotice searchParams={query} />
+      {burialLivestreamConfig.environmentOverrideActive ? (
+        <AdminNotice>
+          The public Burial livestream URL is currently being overridden by an environment variable. Update the deployment
+          environment to change the active public link. Database edits here will be saved, but the public site will continue
+          using the environment override until it is removed.
+        </AdminNotice>
+      ) : null}
 
       <div className="adminRecordStack">
         <form action={saveLivestreamAction} className="form">
@@ -92,6 +101,14 @@ export default async function AdminLivestreamsPage({
                 <StatusBadge status={stream.status} />
                 <StatusBadge status={stream.publication_state || "draft"} />
               </div>
+              {burialLivestreamConfig.environmentOverrideActive &&
+              (() => {
+                const eventSlug = String(stream.event_slug || stream.eventSlug || "").trim().toLowerCase();
+                const slug = String(stream.slug || "").trim().toLowerCase();
+                return eventSlug === "burial-service" || slug.includes("burial");
+              })() ? (
+                <AdminNotice>This Burial livestream record is not currently the active public URL source because an environment override is enabled.</AdminNotice>
+              ) : null}
               <div className="formGrid">
                 <label>
                   Title

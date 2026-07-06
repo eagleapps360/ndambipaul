@@ -2,11 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { Livestream } from "@/lib/content";
-import { getLivestreamNoticeState, LIVESTREAM_TIMEZONE } from "@/lib/livestream-notice";
-
-const liveDismissTtlMs = 30 * 60 * 1000;
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BurialLivestreamConfig } from "@/lib/burial-livestream";
+import { getLivestreamNoticeState, LIVESTREAM_NOTICE_DISMISS_KEY, LIVESTREAM_TIMEZONE } from "@/lib/livestream-notice";
 
 function shouldHideOnPath(pathname: string) {
   return pathname.startsWith("/admin") || pathname.startsWith("/tributes/manage") || pathname.startsWith("/tributes/edit/");
@@ -29,44 +27,38 @@ function formatCountdown(targetIso: string, now: number) {
   return `${minutes} minute${minutes === 1 ? "" : "s"} · ${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
-function readDismissed(key: string, modal: boolean) {
+function readDismissed(key: string) {
   if (typeof window === "undefined") {
     return false;
   }
 
-  if (!modal) {
-    return Boolean(window.sessionStorage.getItem(key) || window.localStorage.getItem(key));
-  }
-
-  const raw = window.localStorage.getItem(key);
-  if (!raw) {
-    return false;
-  }
-  const expiry = Number(raw);
-  return Number.isFinite(expiry) && expiry > Date.now();
+  return window.localStorage.getItem(key) === "true";
 }
 
-export default function LivestreamNotice({ streams }: { streams: Livestream[] }) {
+export default function LivestreamNotice({ config }: { config: BurialLivestreamConfig }) {
   const pathname = usePathname();
-  const [now, setNow] = useState<number | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [dismissedVersion, setDismissedVersion] = useState(0);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  const notice = useMemo(() => getLivestreamNoticeState(streams, now ?? Date.now()), [now, streams]);
+  const notice = useMemo(() => getLivestreamNoticeState(config, now), [config, now]);
+  const dismissed = useMemo(() => {
+    void dismissedVersion;
+    return notice ? readDismissed(notice.dismissKey) : false;
+  }, [notice, dismissedVersion]);
 
   useEffect(() => {
-    setNow(Date.now());
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, []);
 
-  useEffect(() => {
+  const handleDismiss = useCallback(() => {
     if (!notice) {
-      setDismissed(false);
       return;
     }
-    setDismissed(readDismissed(notice.dismissKey, notice.modal));
+    window.localStorage.setItem(LIVESTREAM_NOTICE_DISMISS_KEY, "true");
+    setDismissedVersion((current) => current + 1);
   }, [notice]);
 
   useEffect(() => {
@@ -92,23 +84,9 @@ export default function LivestreamNotice({ streams }: { streams: Livestream[] })
       window.removeEventListener("keydown", onKeyDown);
       previousFocusRef.current?.focus();
     };
-  }, [dismissed, notice?.dismissKey, notice?.modal]);
+  }, [dismissed, handleDismiss, notice?.modal]);
 
-  function handleDismiss() {
-    if (!notice) {
-      return;
-    }
-    if (notice.modal) {
-      window.localStorage.setItem(notice.dismissKey, String(Date.now() + liveDismissTtlMs));
-    } else if (notice.state === "scheduled") {
-      window.sessionStorage.setItem(notice.dismissKey, "1");
-    } else {
-      window.localStorage.setItem(notice.dismissKey, "1");
-    }
-    setDismissed(true);
-  }
-
-  if (!notice || !pathname || shouldHideOnPath(pathname) || now === null || dismissed) {
+  if (!notice || !pathname || shouldHideOnPath(pathname) || dismissed) {
     return null;
   }
 
@@ -137,7 +115,7 @@ export default function LivestreamNotice({ streams }: { streams: Livestream[] })
             </span>
             <h2>{notice.title}</h2>
           </div>
-          <button ref={closeButtonRef} type="button" className="livestreamNoticeClose" onClick={handleDismiss} aria-label="Dismiss livestream notice">
+          <button ref={closeButtonRef} type="button" className="livestreamNoticeClose" onClick={handleDismiss} aria-label="Close livestream notice">
             Close
           </button>
         </div>
@@ -168,11 +146,6 @@ export default function LivestreamNotice({ streams }: { streams: Livestream[] })
             <Link className="textLink" href={notice.programmeHref}>
               View Programme
             </Link>
-          ) : null}
-          {notice.state === "scheduled" && notice.eventKey === "burial" && notice.replayUrl ? (
-            <a className="textLink" href={notice.replayUrl} target="_blank" rel="noreferrer">
-              Watch Wake Replay
-            </a>
           ) : null}
         </div>
       </section>

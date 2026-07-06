@@ -3,7 +3,8 @@ import JsonLd from "@/components/JsonLd";
 import DevImageProbe from "@/components/DevImageProbe";
 import Header from "@/components/Header";
 import LivestreamNotice from "@/components/LivestreamNotice";
-import { getPublicSiteSettings, getPublishedLivestreams } from "@/lib/content";
+import { getBurialLivestreamConfig } from "@/lib/burial-livestream";
+import { getPublicSiteSettings } from "@/lib/content";
 import { assertEnvironmentReady } from "@/lib/env";
 import { criticalMemorialImages } from "@/lib/public-image-fallbacks";
 import { buildPersonJsonLd, buildWebsiteJsonLd } from "@/lib/structured-data";
@@ -81,14 +82,14 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   assertEnvironmentReady();
-  const [site, livestreams] = await Promise.all([getPublicSiteSettings(), getPublishedLivestreams()]);
+  const [site, burialLivestreamConfig] = await Promise.all([getPublicSiteSettings(), getBurialLivestreamConfig()]);
 
   return (
     <html lang="en">
       <body>
         {process.env.NODE_ENV === "development" ? <DevImageProbe paths={criticalMemorialImages} /> : null}
         <Header brandLabel={site.shortTitle} />
-        <LivestreamNotice streams={livestreams} />
+        <LivestreamNotice config={burialLivestreamConfig} />
         {children}
         <JsonLd
           data={[

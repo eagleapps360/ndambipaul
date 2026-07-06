@@ -1,6 +1,10 @@
 function readEnv(key: string) {
   const value = process.env[key];
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 export type EnvCategory = "application" | "supabase" | "stripe" | "captcha" | "notifications" | "uploads" | "admin";
@@ -42,6 +46,10 @@ export function isDemoMode() {
   const allowDemo = readEnv("ALLOW_DEMO_MODE");
   const buildPhase = process.env.NEXT_PHASE === "phase-production-build";
   return !isSupabaseConfigured() && (allowDemo === "true" || process.env.NODE_ENV !== "production" || buildPhase);
+}
+
+export function isExplicitDemoModeEnabled() {
+  return readEnv("ALLOW_DEMO_MODE") === "true";
 }
 
 export function requireEnv(key: string) {
@@ -91,6 +99,14 @@ export const uploadLimits = {
 
 export function getAppUrl() {
   return readEnv("NEXT_PUBLIC_SITE_URL") || "http://localhost:3000";
+}
+
+export function getBurialLivestreamEnv() {
+  return {
+    watchUrl: readEnv("NEXT_PUBLIC_BURIAL_LIVESTREAM_URL") || null,
+    embedUrl: readEnv("NEXT_PUBLIC_BURIAL_LIVESTREAM_EMBED_URL") || null,
+    backupUrl: readEnv("NEXT_PUBLIC_BURIAL_LIVESTREAM_BACKUP_URL") || null,
+  };
 }
 
 function addMissing(report: EnvReport, category: EnvCategory, key: string) {

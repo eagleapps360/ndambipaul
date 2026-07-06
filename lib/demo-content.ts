@@ -7,7 +7,6 @@ export const demoNavigation: Array<{ href: Route; label: string }> = [
   { href: "/tributes", label: "Tributes" },
   { href: "/gallery", label: "Gallery" },
   { href: "/programme", label: "Programme" },
-  { href: "/livestreams", label: "Watch Live" },
   { href: "/donations", label: "Donations" },
 ];
 
@@ -525,22 +524,6 @@ export const demoProgrammeEvents = [
 ];
 
 export const demoLivestreams = [
-  {
-    id: "ls1",
-    slug: "wake-live",
-    title: funeralEvents[0].title,
-    eventSlug: funeralEvents[0].slug,
-    status: "scheduled",
-    startsAt: funeralEvents[0].dateTime,
-    actualStartAt: null,
-    endsAt: funeralEvents[0].dateTime,
-    platform: "YouTube",
-    embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-    externalUrl: "https://youtube.com",
-    recordingUrl: null,
-    backupMessage: "If the embedded player does not load, use the backup link.",
-    posterUrl: "/images/pa-ndambi/hero-pa-ndambi-blue-regalia.jpg",
-  },
   {
     id: "ls2",
     slug: "burial-live",

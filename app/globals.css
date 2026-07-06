@@ -1938,10 +1938,20 @@ textarea:focus-visible {
 }
 
 .livestreamNoticeClose {
+  position: relative;
+  z-index: 1;
   border: 0;
   background: transparent;
   color: var(--navy-800);
   font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.livestreamNoticeClose:focus-visible {
+  outline: 2px solid rgba(201, 164, 76, 0.95);
+  outline-offset: 0.2rem;
+  border-radius: 999px;
 }
 
 .livestreamNoticeMessage,
